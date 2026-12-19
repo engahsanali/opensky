@@ -4,6 +4,7 @@ const { randomUUID, createHash } = require("node:crypto");
 let generation = 0;
 const captures = new Map();
 function metadata({
+  captureId = randomUUID(),
   x = 0,
   y = 0,
   width,
@@ -22,7 +23,7 @@ function metadata({
   )
     throw Error("Invalid capture geometry.");
   return Object.freeze({
-    captureId: randomUUID(),
+    captureId,
     monitorId,
     physicalOriginX: x,
     physicalOriginY: y,

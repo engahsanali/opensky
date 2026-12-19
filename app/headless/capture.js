@@ -411,28 +411,51 @@ $t.Save($o,$c,$p)
   );
 }
 
-function windows(exec, win, capture) {
+function windows(exec, win, capture, diagnostic) {
   async function grab(signal, region) {
     if (!capture || signal?.aborted) return null;
     const format = region ? "png" : "jpeg";
-    const shot = await capture({
-      format,
-      region,
-      maxSide: region ? 0 : 1440,
-      signal,
-    });
-    if (!shot) return null;
-    const image = "data:image/" + format + ";base64," + shot.data;
-    return coordinates.remember(
-      image,
-      coordinates.metadata({
-        ...shot,
-        x: shot.physicalOriginX,
-        y: shot.physicalOriginY,
-        width: shot.physicalWidth,
-        height: shot.physicalHeight,
-      }),
-    );
+    try {
+      const shot = await capture({
+        format,
+        region,
+        maxSide: region ? 0 : 1440,
+        signal,
+      });
+      if (
+        !shot ||
+        !/^[A-Za-z0-9+/]+=*$/.test(shot.data || "") ||
+        (shot.format && shot.format !== format) ||
+        !shot.monitorId ||
+        ![
+          shot.physicalOriginX,
+          shot.physicalOriginY,
+          shot.physicalWidth,
+          shot.physicalHeight,
+          shot.imageWidth,
+          shot.imageHeight,
+          shot.dpiScale,
+        ].every(Number.isFinite)
+      )
+        throw Error("Invalid native capture");
+      const image = "data:image/" + format + ";base64," + shot.data;
+      return {
+        image,
+        metadata: coordinates.metadata({
+          ...shot,
+          x: shot.physicalOriginX,
+          y: shot.physicalOriginY,
+          width: shot.physicalWidth,
+          height: shot.physicalHeight,
+        }),
+      };
+    } catch {
+      signal?.throwIfAborted();
+      diagnostic(
+        "Windows native capture unavailable or failed. Falling back to PowerShell.",
+      );
+      return null;
+    }
   }
   const powershell = async (script, signal) => {
     const out = String(
@@ -481,6 +504,7 @@ function createScreen({
   env = process.env,
   exec = run,
   native,
+  diagnostic = console.warn,
   capture = platform === "win32" && !native && exec === run
     ? require("../controls/windows").captureScreen
     : null,
@@ -488,7 +512,7 @@ function createScreen({
   let backend;
   if (platform === "darwin") backend = mac(exec, native || quartz());
   else if (platform === "win32")
-    backend = windows(exec, native || user32(), capture);
+    backend = windows(exec, native || user32(), capture, diagnostic);
   else if (platform === "linux")
     backend = env.HYPRLAND_INSTANCE_SIGNATURE
       ? hyprland(exec, env)
@@ -499,7 +523,8 @@ function createScreen({
   backend.crop = async (arg, signal) => {
     const image = await crop(arg, signal);
     if (signal?.aborted) throw Error("Cancelled");
-    if (capture && coordinates.captureMetadata(image)) return image;
+    if (image?.metadata)
+      return coordinates.remember(image.image, image.metadata);
     const bounds = await (backend.captureBounds?.() || backend.bounds());
     if (signal?.aborted) throw Error("Cancelled");
     const r = region(arg, bounds.width, bounds.height);
@@ -520,7 +545,8 @@ function createScreen({
   backend.frame = async (signal) => {
     const image = await frame(signal);
     if (signal?.aborted) throw Error("Cancelled");
-    if (capture && coordinates.captureMetadata(image)) return image;
+    if (image?.metadata)
+      return coordinates.remember(image.image, image.metadata);
     const bounds = await (backend.captureBounds?.() || backend.bounds());
     if (signal?.aborted) throw Error("Cancelled");
     const size = imageSize(image, fit(bounds.width, bounds.height));

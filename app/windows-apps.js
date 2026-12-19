@@ -1,4 +1,4 @@
-const { spawn } = require("node:child_process");
+const { spawn, execFile } = require("node:child_process");
 const { once } = require("node:events");
 const { statSync, realpathSync } = require("node:fs");
 const { win32: path } = require("node:path");
@@ -8,6 +8,34 @@ const office = (exe) => [
   "Microsoft Office/Office16/" + exe,
 ];
 const apps = {
+  chrome: {
+    label: "Google Chrome",
+    paths: ["Google/Chrome/Application/chrome.exe"],
+    user: "Google/Chrome/Application/chrome.exe",
+  },
+  calculator: {
+    label: "Calculator",
+    id: "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App",
+    exe: "calc.exe",
+  },
+  notepad: {
+    label: "Notepad",
+    system: "System32/notepad.exe",
+    id: "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App",
+  },
+  settings: {
+    label: "Settings",
+    id: "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel",
+  },
+  terminal: {
+    label: "Windows Terminal",
+    id: "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App",
+    exe: "wt.exe",
+  },
+  powershell: {
+    label: "Windows PowerShell",
+    system: "System32/WindowsPowerShell/v1.0/powershell.exe",
+  },
   edge: {
     label: "Microsoft Edge",
     paths: ["Microsoft/Edge/Application/msedge.exe"],
@@ -25,7 +53,9 @@ const apps = {
   },
   teams: { label: "Teams", id: "MSTeams_8wekyb3d8bbwe!MSTeams" },
 };
-const windowsApps = Object.freeze(Object.keys(apps));
+const windowsApps = Object.freeze(
+  Object.keys(apps).filter((name) => name !== "settings"),
+);
 
 function isFile(file) {
   try {
@@ -52,45 +82,202 @@ function registered(family) {
   return result === 122 && count.readUInt32LE() > 0; // ERROR_INSUFFICIENT_BUFFER
 }
 
-// No PATH search. Only fixed locations or an exact packaged app ID can launch.
-async function openWindowsApp(
-  name,
-  {
-    env = process.env,
-    exists = isFile,
-    installed = registered,
-    run = spawn,
-  } = {},
-) {
-  if (!windowsApps.includes(name)) throw Error("Unsupported app");
-  const app = apps[name];
-  const candidates = [];
-  const add = (root, relative) => {
-    if (/^[a-z]:[\\/]/i.test(root) && !root.split(/[\\/]/).includes(".."))
-      candidates.push(path.join(root, relative));
-  };
-  const args = [];
-  if (app.id) {
-    try {
-      if (installed(app.id.split("!")[0])) add(env.SystemRoot, "explorer.exe");
-    } catch {
-      throw Error("Could not check whether " + app.label + " is installed.");
-    }
-    args.push("shell:AppsFolder\\" + app.id);
-  } else {
+// Only fixed code runs. Resolve shortcuts to an executable without forwarding
+// any arguments, working directory or shell verbs from the shortcut.
+const inventory = String.raw`
+[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+$ErrorActionPreference='SilentlyContinue'
+$rows=@(
+foreach($h in 'HKCU','HKLM'){
+ Get-ChildItem ($h+':\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths') | ForEach-Object {
+  @{tier=$h;name=$_.PSChildName;file=$_.GetValue('')}
+ }
+}
+$w=New-Object -ComObject WScript.Shell
+foreach($folder in 'StartMenu','CommonStartMenu'){
+ Get-ChildItem ([Environment]::GetFolderPath($folder)) -Recurse -File -Filter *.lnk | ForEach-Object {
+  $link=$w.CreateShortcut($_.FullName)
+  if($link -and !$link.Arguments){@{tier='shortcut';name=$_.BaseName;file=$link.TargetPath}}
+ }
+}
+Get-StartApps | ForEach-Object {if($_.AppID -like '*!*'){@{tier='package';name=$_.Name;id=$_.AppID}}}
+)
+ConvertTo-Json -InputObject $rows -Compress
+`;
+async function discover() {
+  if (process.platform !== "win32") return [];
+  const {
+    SystemRoot,
+    USERPROFILE,
+    APPDATA,
+    LOCALAPPDATA,
+    ProgramData,
+    ProgramFiles,
+    TEMP,
+    TMP,
+  } = process.env;
+  const system = path.join(SystemRoot, "System32");
+  const dir = path.join(system, "WindowsPowerShell", "v1.0");
+  try {
+    const { stdout } = await require("node:util").promisify(execFile)(
+      path.join(dir, "powershell.exe"),
+      ["-NoProfile", "-NonInteractive", "-Command", inventory],
+      {
+        windowsHide: true,
+        timeout: 6000,
+        env: {
+          SystemRoot,
+          USERPROFILE,
+          APPDATA,
+          LOCALAPPDATA,
+          ProgramData,
+          ProgramFiles,
+          TEMP,
+          TMP,
+          PATH: [system, dir].join(";"),
+          PSModulePath: path.join(dir, "Modules"),
+        },
+      },
+    );
+    const rows = JSON.parse(stdout);
+    return Array.isArray(rows) ? rows : [];
+  } catch {
+    return [];
+  }
+}
+const absolute = (file) =>
+  typeof file === "string" &&
+  /^[a-z]:[\\/]/i.test(file) &&
+  !/[:"<>|?*\x00-\x1f]/.test(file.slice(2)) &&
+  !file.split(/[\\/]/).includes("..");
+function createAppResolver({
+  env = process.env,
+  exists = isFile,
+  installed = registered,
+  scan = env === process.env ? discover : async () => [],
+  now = Date.now,
+  ttl = 60000,
+} = {}) {
+  let cache,
+    expires = 0;
+  function invalidate() {
+    cache = null;
+  }
+  function fileAt(root, relative) {
+    if (!absolute(root) || !relative) return;
+    const file = path.join(root, relative);
+    if (exists(file)) return file;
+  }
+  function unique(files) {
+    const distinct = new Map(
+      files.filter(Boolean).map((file) => [file.toLowerCase(), file]),
+    );
+    if (distinct.size > 1)
+      throw Error("Ambiguous application. Use an explicit executable path.");
+    return distinct.values().next().value;
+  }
+  async function resolve(input) {
+    // Explicit paths are for trusted local callers only. The command boundary
+    // below continues to accept just the catalog.
+    if (absolute(input) && /\.exe$/i.test(input) && exists(input))
+      return { file: input, args: [] };
+    const key = String(input).trim().toLowerCase();
+    const name = Object.keys(apps).find(
+      (n) =>
+        n === key ||
+        apps[n].label.toLowerCase() === key ||
+        "microsoft " + n === key,
+    );
+    if (!name) throw Error("Unsupported app");
+    const app = apps[name];
+    const exe = (
+      app.exe || path.basename(app.system || app.paths?.[0] || name + ".exe")
+    ).toLowerCase();
+    const direct = (file) => ({ file, args: [] });
     for (const root of new Set([
       env.ProgramFiles,
       env.ProgramW6432,
       env["ProgramFiles(x86)"],
     ]))
-      for (const relative of app.paths) add(root, relative);
-    if (app.user) add(env.LOCALAPPDATA, app.user);
-  }
-  const file = candidates.find(exists);
-  if (!file)
+      for (const relative of app.paths || []) {
+        const file = fileAt(root, relative);
+        if (file) return direct(file);
+      }
+    const fixed =
+      fileAt(env.LOCALAPPDATA, app.user) || fileAt(env.SystemRoot, app.system);
+    if (fixed) return direct(fixed);
+    if (!cache || now() >= expires) {
+      cache = Promise.resolve(scan());
+      expires = now() + ttl;
+    }
+    const rows = await cache;
+    const exact = (row) =>
+      [name, app.label.toLowerCase(), "microsoft " + name].includes(
+        row.name?.toLowerCase(),
+      );
+    for (const tier of ["HKCU", "HKLM", "shortcut"]) {
+      const file = unique(
+        rows
+          .filter(
+            (row) =>
+              row.tier === tier &&
+              (tier === "shortcut"
+                ? exact(row)
+                : row.name?.toLowerCase() === exe),
+          )
+          .map((row) => row.file?.replace(/^"([^"]+)"$/, "$1"))
+          .filter(
+            (file) =>
+              absolute(file) &&
+              path.basename(file).toLowerCase() === exe &&
+              exists(file),
+          ),
+      );
+      if (file) return direct(file);
+    }
+    if (app.id) {
+      const id =
+        rows.find((row) => row.tier === "package" && row.id === app.id)?.id ||
+        unique(
+          rows
+            .filter(
+              (row) =>
+                row.tier === "package" &&
+                exact(row) &&
+                /^[\w.\-]+![\w.\-]+$/.test(row.id) &&
+                row.id.split("!")[0] === app.id.split("!")[0],
+            )
+            .map((row) => row.id),
+        ) ||
+        app.id;
+      try {
+        if (installed(id.split("!")[0])) {
+          const file = fileAt(env.SystemRoot, "explorer.exe");
+          if (file) return { file, args: ["shell:AppsFolder\\" + id] };
+        }
+      } catch {
+        throw Error("Could not check whether " + app.label + " is installed.");
+      }
+    }
+    if (absolute(env.SystemRoot)) {
+      const file = unique(
+        (env.PATH || "").split(";").map((root) => fileAt(root, exe)),
+      );
+      if (file) return direct(file);
+    }
     throw Error(
       app.label + " was not found in a standard Windows installation.",
     );
+  }
+  return { resolve, invalidate };
+}
+const resolver = createAppResolver();
+async function openWindowsApp(name, { run = spawn, ...options } = {}) {
+  if (!Object.hasOwn(apps, name)) throw Error("Unsupported app");
+  const app = apps[name];
+  const { file, args } = await (
+    Object.keys(options).length ? createAppResolver(options) : resolver
+  ).resolve(name);
   try {
     const child = run(file, args, {
       detached: true,
@@ -105,4 +292,10 @@ async function openWindowsApp(
   }
 }
 
-module.exports = { windowsApps, openWindowsApp };
+module.exports = {
+  windowsApps,
+  openWindowsApp,
+  createAppResolver,
+  resolveWindowsApp: resolver.resolve,
+  invalidateAppCache: resolver.invalidate,
+};

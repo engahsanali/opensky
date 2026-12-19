@@ -53,6 +53,7 @@ public sealed partial class ActiveWindow {
   }
 
   static object Capture(Request r) {
+    if (SetThreadDpiAwarenessContext(new IntPtr(-4)) == IntPtr.Zero) throw new InvalidOperationException();
     var area = r.region ?? Screen.PrimaryScreen.Bounds;
     if ((long)area.X + area.Width > int.MaxValue || (long)area.Y + area.Height > int.MaxValue)
       throw new ArgumentException();
@@ -108,8 +109,8 @@ public sealed partial class ActiveWindow {
   }
 
   bool Change(Request r) {
-    // Editable fields are addressed only by the opaque focused-field token.
-    if (r.method == "setValue") {
+    // Legacy keyboard observations have a window-scoped field identity.
+    if (r.method == "setValue" && r.control.role == null) {
       var element = AutomationElement.FocusedElement;
       object pattern;
       if (element == null || element.Current.IsPassword || !element.Current.IsEnabled ||
@@ -126,7 +127,18 @@ public sealed partial class ActiveWindow {
     switch (r.method) {
       case "matches": case "checkTarget": return true;
       case "invoke": case "press": return Press();
-      case "focus": target.SetFocus(); return true;
+      case "focus":
+        if (!controls[0].focusable || !Active()) return false;
+        target.SetFocus();
+        return true;
+      case "setValue":
+        object value;
+        if (!controls[0].writable || r.value == null ||
+            !target.TryGetCurrentPattern(ValuePattern.Pattern, out value) ||
+            ((ValuePattern)value).Current.IsReadOnly || target.Current.IsPassword ||
+            !target.Current.HasKeyboardFocus || !target.Current.IsEnabled || !Active()) return false;
+        ((ValuePattern)value).SetValue(r.value);
+        return true;
       default: return false;
     }
   }

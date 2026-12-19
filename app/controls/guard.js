@@ -515,7 +515,12 @@ class Guard {
     const centered = centerButton(step, item);
     const original = item;
     const semantic =
-      !!item && !kind && item.number == null && step.action === "click";
+      !!item &&
+      !item.sensitive &&
+      !!item.name &&
+      !kind &&
+      item.number == null &&
+      step.action === "click";
     const verify = async () => {
       await check();
       await this.verifyWindow(foreground, check);

@@ -1,7 +1,7 @@
 const { getDaemonClient, shutdownDaemon } = require("./windows-client");
 const { spawn } = require("node:child_process");
 const { win32: path } = require("node:path");
-const { cleanName, focusData } = require("./map");
+const { cleanName, focusData, roles, containers } = require("./map");
 
 // Windows PowerShell ships with the .NET Framework UI Automation client. Keep
 // it out of Electron's UI thread: a single provider call can block indefinitely.
@@ -53,25 +53,28 @@ if ($request.press -and [Console]::ReadLine() -ceq 'invoke') {
 }
 `;
 
-const roles = new Set([
-  "button",
-  "link",
-  "tab",
-  "checkbox",
-  "radio",
-  "menuitem",
-  "switch",
-]);
 const token = (value) =>
   typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 
 function item(value) {
   if (!value) return null;
-  const { id, name, role, x, y, width, height } = value;
+  const { id, role, x, y, width, height } = value;
+  const sensitive = !!(value.sensitive || value.isPassword || value.password);
+  const name =
+    sensitive || ["window", "dialog", "document"].includes(role)
+      ? ""
+      : cleanName(value.name)
+        ? value.name
+        : "";
+  const extended = typeof value.enabled === "boolean";
   if (
     !token(id) ||
     !roles.has(role) ||
-    !cleanName(name) ||
+    (!name &&
+      !sensitive &&
+      !containers.has(role) &&
+      !["edit", "combobox"].includes(role)) ||
+    (["edit", "combobox"].includes(role) && !extended && !sensitive) ||
     ![x, y, width, height].every(
       (n) => Number.isFinite(n) && Math.abs(n) <= 1_000_000,
     ) ||
@@ -79,7 +82,19 @@ function item(value) {
     height < 1
   )
     return null;
-  return { id, name, role, x, y, width, height };
+  const result = { id, name, role, x, y, width, height };
+  if (extended || sensitive)
+    for (const key of [
+      "enabled",
+      "focused",
+      "focusable",
+      "writable",
+      "invokable",
+      "browser",
+    ])
+      result[key] = value[key] === true;
+  if (sensitive) result.sensitive = true;
+  return result;
 }
 
 function snapshotData(value) {
@@ -186,9 +201,22 @@ function createAdapter(
         if ((await client.request("checkTarget", params, opts)) !== true)
           return false;
         if (!press) return true;
+        const native = async () =>
+          (await client.request("press", params, opts)) === true;
+        if (expected.browser) {
+          const { createBrowserBackend } = require("../browser-backend");
+          return createBrowserBackend({
+            signal,
+            check: async () => {
+              if ((await client.request("checkTarget", params, opts)) !== true)
+                throw Error("Target changed");
+              return check?.();
+            },
+          }).routeAction({ control: expected, native });
+        }
         if ((check && (await check()) === false) || signal?.aborted)
           return false;
-        return (await client.request("press", params, opts)) === true;
+        return native();
       })().catch(() => failure);
     return legacy();
     function legacy() {
@@ -281,6 +309,12 @@ function createAdapter(
     snapshot: (options) => run("snapshot", options),
     matches: (options) => run("matches", options),
     press: (options) => run("press", options),
+    ...Object.fromEntries(
+      ["focus", "setValue", "invoke"].map((method) => [
+        method,
+        (options) => change(method, options, daemon),
+      ]),
+    ),
   };
 }
 
@@ -409,8 +443,12 @@ async function captureScreen({ region, format, maxSide, signal } = {}) {
   );
   return shot && { ...shot, ...shot.bounds };
 }
-async function change(method, { window, control, value, signal, check }) {
-  const client = getDaemonClient();
+async function change(
+  method,
+  { window, control, value, signal, check },
+  daemon = getDaemonClient,
+) {
+  const client = daemon();
   if (
     !client ||
     !token(window) ||
@@ -419,7 +457,15 @@ async function change(method, { window, control, value, signal, check }) {
     signal?.aborted
   )
     return false;
-  if (check && (await check()) === false) return false;
+  if (
+    method === "setValue" &&
+    (typeof value !== "string" ||
+      control.sensitive ||
+      control.isPassword ||
+      control.password)
+  )
+    return false;
+  if ((check && (await check()) === false) || signal?.aborted) return false;
   return (
     (await client.request(method, { window, control, value }, { signal })) ===
     true

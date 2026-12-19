@@ -186,6 +186,7 @@ function saveConfig(config, prefs, storage, env = process.env) {
     reviewMode: reviewModes.includes(prefs.reviewMode)
       ? prefs.reviewMode
       : reviewLevel(config),
+    // Controls are resolved locally even when provider hints are off.
     shareControls: id !== "minicpm" && prefs.shareControls === true,
     localVoice:
       id === "chatgpt" && typeof prefs.localVoice === "boolean"

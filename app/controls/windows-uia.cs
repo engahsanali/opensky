@@ -9,10 +9,11 @@ using System.Windows.Automation;
 
 public sealed class ControlInfo {
   public string id, role, name;
+  public bool enabled, focused, sensitive, focusable, writable, invokable, browser;
   public double x, y, width, height;
 
   public bool Same(ControlInfo other) {
-    return other != null && id == other.id && role == other.role && name == other.name &&
+    return other != null && enabled == other.enabled && sensitive == other.sensitive && id == other.id && role == other.role && name == other.name &&
       x == other.x && y == other.y && width == other.width && height == other.height;
   }
 }
@@ -47,6 +48,7 @@ public sealed partial class ActiveWindow {
   public List<ControlInfo> controls = new List<ControlInfo>();
   readonly IntPtr handle;
   readonly int owner, self;
+  readonly bool browser;
   readonly AutomationElement root;
   readonly CacheRequest cache = new CacheRequest();
   readonly TreeWalker walker = TreeWalker.ControlViewWalker;
@@ -75,7 +77,13 @@ public sealed partial class ActiveWindow {
     if (root.Current.ProcessId == self || root.Current.IsPassword || root.Current.IsOffscreen)
       throw new InvalidOperationException();
     using (var app = Process.GetProcessById(owner))
+    {
       window = Identity(root, owner + ":" + app.StartTime.Ticks + ":" + handle);
+      browser = app.ProcessName == "chrome" || app.ProcessName == "msedge";
+    }
+    cache.Add(AutomationElement.HasKeyboardFocusProperty);
+    cache.Add(AutomationElement.IsKeyboardFocusableProperty);
+    cache.Add(AutomationElement.IsInvokePatternAvailableProperty);
     cache.Add(AutomationElement.ControlTypeProperty);
     cache.Add(AutomationElement.ProcessIdProperty);
     cache.Add(AutomationElement.IsPasswordProperty);
@@ -117,12 +125,23 @@ public sealed partial class ActiveWindow {
   bool Allowed(AutomationElement element) {
     var info = element.Cached;
     var type = info.ControlType;
-    return info.ProcessId > 0 && info.ProcessId != self && info.IsEnabled && !info.IsPassword && !info.IsOffscreen &&
-      type != ControlType.Edit && type != ControlType.ComboBox && type != ControlType.Spinner &&
-      type != ControlType.Window;
+    return info.ProcessId > 0 && info.ProcessId != self && !info.IsOffscreen &&
+      (!info.IsPassword || type == ControlType.Edit) && type != ControlType.Spinner;
   }
 
   static string Role(ControlType type) {
+    if (type == ControlType.Edit) return "edit";
+    if (type == ControlType.ComboBox) return "combobox";
+    if (type == ControlType.List) return "list";
+    if (type == ControlType.ListItem) return "listitem";
+    if (type == ControlType.Document) return "document";
+    if (type == ControlType.Tree) return "tree";
+    if (type == ControlType.TreeItem) return "treeitem";
+    if (type == ControlType.Table) return "table";
+    if (type == ControlType.DataGrid) return "datagrid";
+    if (type == ControlType.Slider) return "slider";
+    if (type == ControlType.ScrollBar) return "scrollbar";
+    if (type == ControlType.Window) return "window";
     if (type == ControlType.Button) return "button";
     if (type == ControlType.Hyperlink) return "link";
     if (type == ControlType.CheckBox) return "checkbox";
@@ -152,14 +171,32 @@ public sealed partial class ActiveWindow {
     if (role == null || box.IsEmpty || box.Width < 1 || box.Height < 1) return null;
     int x = checked((int)Math.Floor(box.X + box.Width / 2));
     int y = checked((int)Math.Floor(box.Y + box.Height / 2));
-    var hit = Hit(x, y);
-    if (hit == null || !Automation.Compare(element, hit)) return null;
+    bool container = role == "window" || role == "list" || role == "document" ||
+      role == "table" || role == "tree" || role == "datagrid";
+    if (!container) {
+      var hit = Hit(x, y);
+      if (hit == null || !Automation.Compare(element, hit)) return null;
+    }
+    object pattern;
+    if (role == "window" && element.TryGetCurrentPattern(WindowPattern.Pattern, out pattern)
+        && ((WindowPattern)pattern).Current.IsModal) role = "dialog";
     if (role == "button" && (bool)element.GetCurrentPropertyValue(AutomationElement.IsTogglePatternAvailableProperty))
       role = "switch";
-    // Never cache Name across the tree or inspect text/value patterns.
-    string name = element.Current.Name;
-    if (String.IsNullOrWhiteSpace(name) || name.Length > 96) return null;
+    // Some providers mirror editable content in Name. Only use a separate label.
+    bool field = role == "edit" || role == "combobox";
+    string name = "";
+    if (!info.IsPassword && !container) {
+      var label = field ? element.Current.LabeledBy : element;
+      if (label != null && !label.Current.IsPassword &&
+          (!field || label.Current.ControlType == ControlType.Text)) name = label.Current.Name ?? "";
+    }
+    if (name.Length > 96) name = "";
+    bool writable = field && !info.IsPassword && element.TryGetCurrentPattern(ValuePattern.Pattern, out pattern)
+      && !((ValuePattern)pattern).Current.IsReadOnly;
     return new ControlInfo {
+      enabled = info.IsEnabled, focused = info.HasKeyboardFocus, sensitive = info.IsPassword,
+      writable = writable, focusable = info.IsKeyboardFocusable, browser = browser,
+      invokable = (bool)element.GetCachedPropertyValue(AutomationElement.IsInvokePatternAvailableProperty),
       id = Identity(element, info.ProcessId.ToString()), role = role, name = name,
       x = box.X, y = box.Y, width = box.Width, height = box.Height
     };
@@ -167,10 +204,24 @@ public sealed partial class ActiveWindow {
 
   int budget = 600;
   bool Done() {
-    return remaining <= 0 || timer.ElapsedMilliseconds >= budget || controls.Count >= 96;
+    return remaining <= 0 || timer.ElapsedMilliseconds >= budget;
   }
 
-  public void Walk() { Visit(root, 0); }
+  static int Score(ControlInfo c) {
+    return (c.focused ? 16 : 0) + (c.enabled && (c.invokable || c.focusable || c.writable) ? 8 : 0)
+      + (c.name.Length > 0 ? 4 : 0) + (c.writable || c.invokable ? 2 : 0);
+  }
+
+  public void Walk() {
+    var frame = Read(root.GetUpdatedCache(cache));
+    if (frame != null) controls.Add(frame);
+    Visit(root, 0);
+    if (controls.Count > 96) {
+      controls.Sort((a,b) => Score(b).CompareTo(Score(a)));
+      controls.RemoveRange(96, controls.Count - 96);
+      remaining = 0;
+    }
+  }
 
   void Visit(AutomationElement parent, int depth) {
     if (depth >= 32 || Done()) return;
@@ -180,7 +231,8 @@ public sealed partial class ActiveWindow {
       if (Allowed(node)) {
         var row = Read(node);
         if (row != null) controls.Add(row);
-        Visit(node, depth + 1);
+        if (!node.Cached.IsPassword && node.Cached.ControlType != ControlType.Edit &&
+            node.Cached.ControlType != ControlType.ComboBox) Visit(node, depth + 1);
       }
       if (Done()) return;
       node = walker.GetNextSibling(node, cache);
@@ -193,7 +245,7 @@ public sealed partial class ActiveWindow {
     var node = hit.GetUpdatedCache(cache);
     var ancestor = node;
     for (int depth = 0; depth < 32 && ancestor != null; depth++) {
-      if (!Allowed(ancestor)) return;
+      if (!Allowed(ancestor) || !ancestor.Cached.IsEnabled) return;
       ancestor = walker.GetParent(ancestor, cache);
       if (ancestor != null && Automation.Compare(ancestor, root)) {
         var row = Read(node);
@@ -210,7 +262,7 @@ public sealed partial class ActiveWindow {
 
   public bool Press() {
     object pattern;
-    if (target == null || controls.Count != 1 || controls[0].role != "button" ||
+    if (target == null || controls.Count != 1 || !controls[0].invokable ||
         !target.TryGetCurrentPattern(InvokePattern.Pattern, out pattern)) return false;
     var current = target.GetUpdatedCache(cache);
     if (!Allowed(current) || !controls[0].Same(Read(current)) ||

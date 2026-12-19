@@ -993,7 +993,13 @@ Run `npm run build:win-daemon` on Windows x64 before packaging. The local helper
 
 A quick snapshot gives the foreground window, its monitor and as many controls as fit in a 40 ms traversal budget. A partial result cannot establish that a label is unique. Requests that need the control map use the longer scan. An ordinary button can change appearance or move if its window, control identifier, role and name still match and the new center passes a fresh hit test. Numbered choices and sensitive actions keep the stricter visual checks. Switching windows or taking control stops the click.
 
-Capture geometry stays local. It records the monitor, physical bounds, image dimensions, scale and capture time. Windows clicks use physical pixels, including negative desktop coordinates. A display change invalidates old geometry.
+The Windows control map ranks focused, interactive and named controls. IDs such as `c17` belong to one snapshot. Focus, invocation and replacement of a focused writable field run locally even with sharing disabled. Typing keeps its insertion semantics. Password fields have no shared label or value.
+
+For a reviewed browser button, [the browser backend](app/browser-backend.js) checks a local Chrome or Edge debugging endpoint on 127.0.0.1, port 9222 or `OPENSKY_CDP_PORT`. Opensky never enables debugging. A unique matching button must pass foreground and geometry checks. Without a usable browser match, the existing Windows check and guarded pointer fallback apply. An uncertain action stops the request.
+
+[Windows application discovery](app/windows-apps.js) checks explicit locations, App Paths, exact Start Menu shortcuts without arguments, registered package IDs and absolute PATH directories. The local inventory expires after one minute. Ambiguous matches stop the launch. Commands still use the app catalog. Settings keeps its built-in Windows URI.
+
+CLI frames and crops use the daemon first. If native capture fails, a diagnostic precedes PowerShell fallback. Capture geometry stays local. It records the monitor, physical bounds, image dimensions, scale and capture time. Windows clicks use physical pixels, including negative desktop coordinates. A display change invalidates old geometry.
 
 For ChatGPT, Opensky checks the managed installation, the local Codex bin folder and registered WindowsApps packages. A desktop connector requires both `codex.exe` and `codex-code-mode-host.exe`. Managed repair keeps sibling runtime files from the verified package.
 
