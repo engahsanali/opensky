@@ -79,13 +79,18 @@ class OpenAI extends WhisperGateway {
   static label = "OpenAI";
   static endpoint = "https://api.openai.com/v1/responses";
   payload(messages, dialogue) {
-    const { name, description, parameters } = tool;
+    const { name, description, parameters } = this.desktopTool || tool;
+    const policy = require("./profiles").executionProfile(
+      this.profile,
+      this.reasoningContext,
+    );
     return {
       model: this.model,
       stream: true,
       // Ask OpenAI not to keep the screenshots and replies.
       store: false,
-      reasoning: { effort: "low" },
+      reasoning: { effort: policy.effort },
+      ...(policy.priority ? { service_tier: "priority" } : {}),
       parallel_tool_calls: false,
       instructions: messages.find(({ role }) => role === "system")?.content,
       input: input(messages),

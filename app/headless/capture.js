@@ -518,6 +518,15 @@ function createScreen({
       ? hyprland(exec, env)
       : x11(exec, env);
   else throw Error("Screen capture is not supported on " + platform + ".");
+  const {
+    fingerprint,
+    cropMetadata,
+    activeWindowMetadata,
+  } = require("../capture-optimizer");
+  const metrics = require("../telemetry");
+  let previous;
+  backend.cropMetadata = cropMetadata;
+  backend.activeWindowMetadata = activeWindowMetadata;
   const frame = backend.frame.bind(backend);
   const crop = backend.crop.bind(backend);
   backend.crop = async (arg, signal) => {
@@ -542,14 +551,20 @@ function createScreen({
     );
     return image;
   };
-  backend.frame = async (signal) => {
-    const image = await frame(signal);
+  const freshFrame = async (signal) => {
+    const image = await metrics.measure("capture_ms", () => frame(signal));
     if (signal?.aborted) throw Error("Cancelled");
     if (image?.metadata)
       return coordinates.remember(image.image, image.metadata);
     const bounds = await (backend.captureBounds?.() || backend.bounds());
     if (signal?.aborted) throw Error("Cancelled");
-    const size = imageSize(image, fit(bounds.width, bounds.height));
+    const cached = coordinates.captureMetadata(image);
+    const size =
+      cached &&
+      cached.physicalWidth === bounds.width &&
+      cached.physicalHeight === bounds.height
+        ? { width: cached.imageWidth, height: cached.imageHeight }
+        : imageSize(image, fit(bounds.width, bounds.height));
     coordinates.remember(
       image,
       coordinates.metadata({
@@ -558,6 +573,13 @@ function createScreen({
         imageHeight: size.height,
       }),
     );
+    return image;
+  };
+  backend.frame = async (signal) => {
+    const image = await freshFrame(signal);
+    const key = fingerprint(image, coordinates.captureMetadata(image));
+    backend.unchanged = previous === key;
+    previous = key;
     return image;
   };
   backend.captureMetadata = coordinates.captureMetadata;

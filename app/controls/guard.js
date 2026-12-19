@@ -1,3 +1,4 @@
+const telemetry = require("../telemetry");
 const { captureMetadata } = require("../coordinates");
 const { setTimeout: wait } = require("node:timers/promises");
 const { controlMap, hints, hit, pointTarget, findLabel } = require("./map");
@@ -56,6 +57,7 @@ function repeats(attempt, retry) {
 }
 const asClick = ({ x, y }) => ({ action: "click", x, y });
 const stale = () => {
+  telemetry.record("targeting_error_count");
   throw Error("Paused · The target changed. Ask again.");
 };
 
@@ -224,16 +226,20 @@ class Guard {
   hands() {
     return { clicks: this.clicks() ?? null, strokes: this.strokes() ?? null };
   }
-  map(full = true) {
+  map(full = true, { requireComplete = false } = {}) {
     const bounds = this.bounds();
     const snapshot = bounds
-      ? this.access.run("snapshot", { full })
+      ? telemetry.measure("uia_ms", () => this.access.run("snapshot", { full }))
       : Promise.resolve(null);
     this.looked = snapshot.then(
       (s) => s?.window || "",
       () => "",
     );
-    return snapshot.then((s) => (bounds ? controlMap(s, bounds) : []));
+    return snapshot.then((s) =>
+      bounds && (!requireComplete || s?.partial === false)
+        ? controlMap(s, bounds)
+        : [],
+    );
   }
   // Who would get a key now. Only an opaque ID and a place, never a name or text.
   async focused() {
@@ -422,7 +428,11 @@ class Guard {
     signal.throwIfAborted();
     return next;
   }
-  async before(step, check, { requireReview = false } = {}) {
+  async before(
+    step,
+    check,
+    { requireReview = false, extraVerification = false } = {},
+  ) {
     const { signal, observation } = this;
     this.cached = null;
     // What an earlier step knew about the person's clicks is out of date.
@@ -563,6 +573,16 @@ class Guard {
       await check();
     }
     await verify();
+    if (extraVerification && item) {
+      if ((await this.access.run("matches", item.target)) !== true) stale();
+      await verify();
+    }
+    if (extraVerification && seen) {
+      const at = await this.focused();
+      if (!at || at.window !== seen.window || at.field?.id !== seen.field?.id)
+        stale();
+      await verify();
+    }
     const context = {
       frame,
       foreground,
@@ -588,7 +608,9 @@ class Guard {
       let ok;
       const hands = this.hands();
       try {
-        ok = await this.access.run("press", { ...item.target, check: verify });
+        ok = await telemetry.measure("input_ms", () =>
+          this.access.run("press", { ...item.target, check: verify }),
+        );
       } finally {
         clearInterval(poll);
       }

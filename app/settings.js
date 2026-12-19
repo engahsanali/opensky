@@ -247,7 +247,39 @@ const pages = {
         browsable.includes(prefs.provider) ||
         ["custom", "ollama"].includes(prefs.provider)) &&
         section("models", tr("More models"), ""),
+      !live && h(".lab", null, tr("Execution profile")),
+      !live &&
+        choices(
+          tr("Execution profile"),
+          [
+            {
+              value: "fast",
+              title: tr("Fast"),
+              detail: tr("Uses priority when available. May cost more."),
+            },
+            {
+              value: "balanced",
+              title: tr("Balanced"),
+              detail: tr("Thinks longer for complex tasks."),
+            },
+            {
+              value: "accurate",
+              title: tr("Accurate"),
+              detail: tr("Checks targets again before acting."),
+            },
+            {
+              value: "local",
+              title: tr("Local"),
+              detail: tr(
+                "One action at a time. Keeps your current connection.",
+              ),
+            },
+          ],
+          prefs.profile || "balanced",
+          attempt((value) => set("profile", value)),
+        ),
       chat &&
+        prefs.profile !== "fast" &&
         row(
           tr("Speed"),
           tr("Fast uses more of your plan"),

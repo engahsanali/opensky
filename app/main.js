@@ -1,3 +1,5 @@
+const { executionProfile } = require("./profiles");
+const telemetry = require("./telemetry");
 const coordinates = require("./coordinates");
 const {
   app,
@@ -561,7 +563,15 @@ function change(name, value) {
   if (name === "show") applyPresence();
   // These shape a session, so the next request starts a new one.
   if (
-    ["language", "preferences", "speed", "localVoice", "voice"].includes(name)
+    [
+      "language",
+      "preferences",
+      "profile",
+      "shareControls",
+      "speed",
+      "localVoice",
+      "voice",
+    ].includes(name)
   )
     stop();
   refreshSettings();
@@ -603,6 +613,7 @@ function settings() {
     // Only these desktops can name their buttons.
     controlNames: !driver.hypr && !driver.gnome,
     pointerMode: pointerMode(config.pointerMode),
+    profile: executionProfile(config.profile).profile,
     speed: config.speed || "",
     shortcut,
     shortcutKeys: labels(shortcut),
@@ -1126,6 +1137,7 @@ const sharing = createShare(async () => {
     : null;
 });
 function cancel() {
+  optimizer.clear();
   // Whisper interrupts at speech onset, before we know the next command.
   guard.reset(numbers.active);
   disarm();
@@ -1159,6 +1171,7 @@ function listeningTip() {
     : tr("Opensky · Listening");
 }
 function finish(message, kind = "done") {
+  optimizer.clear();
   if (guard.unverified || guard.unverifiedClick) {
     kind = "notice";
     // It held the rest back, because the keys would have gone somewhere else.
@@ -1238,7 +1251,9 @@ function arm() {
 }
 let requestId = 0;
 const requests = new Map();
-ipcMain.on("result", (_, id, value, error) => requests.get(id)?.(value, error));
+ipcMain.on("result", (_, id, value, error, encodeMs) =>
+  requests.get(id)?.(value, error, encodeMs),
+);
 async function capture() {
   const output = await driver.monitor();
   const shot = await driver.screenshot(output.name);
@@ -1252,7 +1267,12 @@ async function capture() {
   return img;
 }
 // Every picture of the screen, without Opensky's own pointer in it.
+const optimizer = require("./capture-optimizer").createOptimizer();
 const media = (kind, arg) =>
+  kind === "record"
+    ? readMedia(kind, arg)
+    : telemetry.measure("capture_ms", () => readMedia(kind, arg));
+const readMedia = (kind, arg) =>
   unseen && kind !== "record"
     ? unseen.read(() => takeMedia(kind, arg))
     : takeMedia(kind, arg);
@@ -1297,7 +1317,20 @@ async function takeMedia(kind, arg) {
     if (Math.max(width, height) > 1440)
       img = img.resize(width >= height ? { width: 1440 } : { height: 1440 });
     return remember(
-      "data:image/jpeg;base64," + img.toJPEG(78).toString("base64"),
+      optimizer.encode(
+        img.toBitmap(),
+        {
+          monitorId: output.name,
+          physicalOriginX: output.x,
+          physicalOriginY: output.y,
+          physicalWidth: output.width,
+          physicalHeight: output.height,
+          dpiScale: output.scale,
+          imageWidth: img.getSize().width,
+          imageHeight: img.getSize().height,
+        },
+        () => "data:image/jpeg;base64," + img.toJPEG(78).toString("base64"),
+      ),
       output,
       img.getSize(),
     );
@@ -1308,7 +1341,9 @@ async function takeMedia(kind, arg) {
       () => requests.get(id)?.(null, "Screen capture timed out."),
       25000,
     );
-    requests.set(id, (value, error) => {
+    requests.set(id, (value, error, encodeMs) => {
+      if (kind !== "record" && Number.isFinite(encodeMs))
+        telemetry.record("encode_ms", encodeMs);
       clearTimeout(timer);
       requests.delete(id);
       if (error) reject(Error(error));
@@ -1335,13 +1370,18 @@ async function takeMedia(kind, arg) {
               ),
             };
           }
-          const size = nativeImage.createFromDataURL(value).getSize();
+          // Exact byte matches reuse dimensions only. Always sample fresh window and display state.
+          const previous = coordinates.captureMetadata(value);
+          const size = previous
+            ? { width: previous.imageWidth, height: previous.imageHeight }
+            : nativeImage.createFromDataURL(value).getSize();
           if (size.width > 0 && size.height > 0)
             coordinates.remember(
               value,
               coordinates.metadata({
                 ...b,
                 monitorId: display.id,
+                windowId: frontNow()?.toString(),
                 dpiScale: display.scaleFactor,
                 imageWidth: size.width,
                 imageHeight: size.height,
@@ -1476,8 +1516,14 @@ function countInput() {
   }, 10);
   counting.unref?.();
 }
+const batches = require("./batch-executor");
+const semanticEnabled = () =>
+  process.platform === "win32" && config.shareControls === true;
 async function act(steps, localOnly = false) {
-  validate(steps);
+  if (!localOnly && semanticEnabled()) batches.validateSteps(steps);
+  else validate(steps);
+  if (!localOnly && config.profile === "local" && steps.length > 1)
+    throw Error("Paused. Use one action at a time.");
   if (!steps.every((s) => ["label", "line", "box", "wait"].includes(s.action)))
     acted = true;
   return runBatch(steps, localOnly);
@@ -1536,6 +1582,28 @@ async function execute(steps, localOnly, resolveStep) {
       throw Error("Paused · You took control");
     return current;
   };
+  if (
+    !localOnly &&
+    !resolveStep &&
+    semanticEnabled() &&
+    batches.semantic(steps)
+  ) {
+    const outcome = await batches.executeBatch(steps, {
+      guard,
+      check,
+      profile: config.profile,
+    });
+    if (token !== epoch) throw Error("Cancelled");
+    guard.cached = null;
+    guard.observation = null;
+    if (outcome.reason)
+      throw Error(
+        outcome.approval
+          ? "Paused. This action needs review."
+          : "Paused. Check the target before continuing.",
+      );
+    return JSON.stringify(outcome);
+  }
   for (const [index, step] of steps.entries()) {
     let s = step;
     if (resolveStep) {
@@ -1596,7 +1664,12 @@ async function execute(steps, localOnly, resolveStep) {
         : null;
     const before = localOnly
       ? {}
-      : await guard.before(s, check, { requireReview: !!resolveStep });
+      : await telemetry.measure("guard_ms", () =>
+          guard.before(s, check, {
+            requireReview: !!resolveStep,
+            extraVerification: executionProfile(config.profile).verify,
+          }),
+        );
     if (token !== epoch) throw Error("Cancelled");
     let arrived = false;
     // What the person does from here on isn't part of this step. `own` is what
@@ -1618,7 +1691,9 @@ async function execute(steps, localOnly, resolveStep) {
       const double = a === "double_click" ? 2 : 1;
       // Windows tells that a button went down, not how often.
       starts({ clicks: mac ? double : 1 });
-      await driver.click(place, a === "right_click" ? "right" : "left", double);
+      await telemetry.measure("input_ms", () =>
+        driver.click(place, a === "right_click" ? "right" : "left", double),
+      );
       // Look once, so the next press counts by itself.
       driver.clicks?.();
     };
@@ -1628,11 +1703,13 @@ async function execute(steps, localOnly, resolveStep) {
       if (localOnly) return;
       if (token !== epoch) throw Error("Cancelled");
       if (a === "move") return guard.hover(s, before);
-      const feedback = await guard.after(s, steps[index + 1], {
-        arrived,
-        settle: true,
-        hand,
-      });
+      const feedback = await telemetry.measure("verification_ms", () =>
+        guard.after(s, steps[index + 1], {
+          arrived,
+          settle: true,
+          hand,
+        }),
+      );
       if (feedback) result = [result, feedback].filter(Boolean).join(" ");
     };
     if (before.pressed) {
@@ -1796,7 +1873,7 @@ async function execute(steps, localOnly, resolveStep) {
         globalShortcut.isRegistered("Escape");
       if (sendEscape) globalShortcut.unregister("Escape");
       try {
-        await driver.press(s.text, signal);
+        await telemetry.measure("input_ms", () => driver.press(s.text, signal));
       } finally {
         if (sendEscape && token === epoch && (busy || voice)) watchEscape();
       }
@@ -1817,18 +1894,20 @@ async function execute(steps, localOnly, resolveStep) {
         },
       });
     else if (a === "type" && process.platform === "win32")
-      await typeWindowsText(
-        s.text,
-        driver,
-        async () => {
-          await check();
-          await stays?.();
-        },
-        (ms) => {
-          if (!localOnly && token === epoch) live?.typingPause?.(ms);
-          return delay(ms);
-        },
-        target,
+      await telemetry.measure("input_ms", () =>
+        typeWindowsText(
+          s.text,
+          driver,
+          async () => {
+            await check();
+            await stays?.();
+          },
+          (ms) => {
+            if (!localOnly && token === epoch) live?.typingPause?.(ms);
+            return delay(ms);
+          },
+          target,
+        ),
       );
     else if (a === "type") {
       for (const chunk of mac
@@ -1837,7 +1916,7 @@ async function execute(steps, localOnly, resolveStep) {
           ? s.text.match(/.{1,60}/gsu)
           : [s.text]) {
         await checkKeys();
-        await driver.type(chunk, signal);
+        await telemetry.measure("input_ms", () => driver.type(chunk, signal));
         await delay(12);
       }
     }
@@ -1900,6 +1979,7 @@ function connect() {
     model: modelSettings(config, providerEnv)[mode],
     ...(mode === "custom" ? { baseUrl: config.customBaseUrl } : {}),
     ...(mode === "here" ? { server: () => onDevice.start() } : {}),
+    profile: executionProfile(config.profile).profile,
     speed: config.speed,
     selected: (model) => {
       chosen = model;
@@ -1908,7 +1988,12 @@ function connect() {
     audioEnabled: !!config.routerAudio,
     localVoice: mode === "chatgpt" && !!config.localVoice,
     language: languageCode(config.language),
-    preferences: [languageInstructions(config.language), config.preferences]
+    preferences: [
+      languageInstructions(config.language),
+      config.preferences,
+      config.profile === "local" &&
+        "Perform only one desktop action per call. Inspect the fresh screen before continuing.",
+    ]
       .filter(Boolean)
       .join("\n"),
     cancel,
@@ -1918,8 +2003,24 @@ function connect() {
       acted = false;
       return isWorkflow(text) ? runWorkflow(text, true) : undefined;
     },
-    observe: (frame, share = true) =>
-      guard.observe(frame, share && config.shareControls === true),
+    ...(semanticEnabled()
+      ? {
+          desktopTool: batches.desktopTool,
+          validateSteps: batches.validateSteps,
+        }
+      : {}),
+    observe: async (frame, share = true) => {
+      const hint = await guard.observe(
+        frame,
+        share && config.shareControls === true,
+      );
+      if (!hint || !semanticEnabled()) return hint;
+      const observation = guard.observation;
+      const rows = await observation?.map;
+      return rows && guard.observation === observation
+        ? hint + batches.references(rows)
+        : "";
+    },
     point: (text) => guard.point(text, config.language),
     partial: (text) => ui("partial", text),
     numbers: (text) => {
@@ -2260,6 +2361,7 @@ ipcMain.on("next", (event, act, updateRequest) => {
   if (act !== "retry" && act !== "carry") return;
   // A live conversation has no words to repeat.
   if (!request) return ui("listen");
+  telemetry.record("replan_count");
   const local =
     shortcuts.match(request, config.language) || isWorkflow(request);
   run(

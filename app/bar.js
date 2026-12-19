@@ -554,7 +554,10 @@ async function media(kind, arg, fresh = false) {
     c.width,
     c.height,
   );
-  return kind === "crop" ? c.toDataURL() : c.toDataURL("image/jpeg", 0.78);
+  const start = performance.now();
+  const image =
+    kind === "crop" ? c.toDataURL() : c.toDataURL("image/jpeg", 0.78);
+  return { image, encodeMs: performance.now() - start };
 }
 function record(seconds) {
   const started = performance.now();
@@ -664,11 +667,9 @@ sky.on("ui", async (name, data) => {
       break;
     case "media":
       try {
-        sky.send(
-          "result",
-          data.id,
-          await media(data.kind, data.arg, data.fresh),
-        );
+        const result = await media(data.kind, data.arg, data.fresh);
+        if (data.kind === "record") sky.send("result", data.id, result);
+        else sky.send("result", data.id, result.image, null, result.encodeMs);
       } catch (e) {
         sky.send("result", data.id, null, e.message);
       }

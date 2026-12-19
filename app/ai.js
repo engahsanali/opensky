@@ -16,6 +16,12 @@ const services = [
       },
       {
         connection: "openai",
+        id: "gpt-6.3-astra",
+        name: "GPT-6.3 Astra",
+        detail: "Better at long tasks. Costs more.",
+      },
+      {
+        connection: "openai",
         id: "gpt-6.2-sol",
         name: "GPT-6.2 Sol",
         detail: "Better at long tasks. Costs more.",
@@ -66,6 +72,12 @@ const services = [
         id: "openai/gpt-6.1-terra",
         name: "GPT-6.1 Terra",
         detail: terra,
+      },
+      {
+        connection: "openrouter",
+        id: "openai/gpt-6.3-astra",
+        name: "GPT-6.3 Astra",
+        detail: "Better at long tasks. Costs more.",
       },
       {
         connection: "openrouter",

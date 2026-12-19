@@ -1,5 +1,8 @@
+const { executionProfile } = require("./profiles");
+const telemetry = require("./telemetry");
 const { spawn } = require("node:child_process");
-const { createHash } = require("node:crypto");
+const { fingerprint } = require("./capture-optimizer");
+const { captureMetadata } = require("./coordinates");
 const { createInterface } = require("node:readline");
 const { homedir, tmpdir } = require("node:os");
 const { join, dirname, delimiter, relative } = require("node:path");
@@ -199,7 +202,7 @@ function frameHash(url) {
     (url.length - url.indexOf(",") - 1) % 4
   )
     return;
-  return createHash("sha256").update(url).digest("hex");
+  return fingerprint(url, captureMetadata(url));
 }
 
 class Subscription {
@@ -261,7 +264,9 @@ class Subscription {
       throw Error("Select an available ChatGPT vision model in Settings.");
     this.hasAudio = model.audio;
     // Recheck the live account catalog before requesting higher usage.
-    this.tier = model.tiers.find((t) => t.id === this.speed)?.id;
+    this.tier = model.tiers.find(
+      (t) => t.id === (this.profile === "fast" ? "priority" : this.speed),
+    )?.id;
     if (this.tier) this.speech.pauseBlocks = 13;
     this.selected?.(model.id);
     const { thread } = await this.server.request("thread/start", {
@@ -280,8 +285,8 @@ class Subscription {
         {
           type: "function",
           name: tool.name,
-          description: tool.description,
-          inputSchema: tool.parameters,
+          description: (this.desktopTool || tool).description,
+          inputSchema: (this.desktopTool || tool).parameters,
         },
       ],
     });
@@ -361,10 +366,11 @@ class Subscription {
         ? { type: "audio", url: audio }
         : { type: "text", text, text_elements: [] },
     ];
+    const stopRoundtrip = telemetry.timer("provider_roundtrip_ms");
     const { turn } = await this.server.request("turn/start", {
       threadId: this.threadId,
       input,
-      effort: "low",
+      effort: executionProfile(this.profile, { text }).effort,
       ...(this.tier ? { serviceTierForTurn: this.tier } : {}),
     });
     if (g !== this.generation || this.closed) {
@@ -373,6 +379,7 @@ class Subscription {
     }
     this.current = {
       id: turn.id,
+      stopRoundtrip,
       reply: "",
       rounds: 0,
       lastFrame: frameHash(url),
@@ -390,6 +397,10 @@ class Subscription {
         this.server.send({ id, result: { success: false, contentItems: [] } });
       return;
     }
+    if (method === "item/tool/call" || method === "turn/completed") {
+      active.stopRoundtrip?.();
+      active.stopRoundtrip = null;
+    }
     if (method === "item/tool/call") {
       if (active.pending || id == null || active.seen?.has(id))
         throw Error("Paused · Duplicate or overlapping tool request.");
@@ -405,6 +416,8 @@ class Subscription {
         !active.replanned
       ) {
         active.replanned = true;
+        telemetry.record("replan_count");
+        active.stopRoundtrip = telemetry.timer("provider_roundtrip_ms");
         this.server.send({
           id,
           result: {
@@ -422,7 +435,7 @@ class Subscription {
       active.pending = true;
       let result;
       try {
-        result = await this.act(validate(steps));
+        result = await this.act((this.validateSteps || validate)(steps));
       } catch (e) {
         if (this.current !== active) return;
         throw e;
@@ -461,6 +474,7 @@ class Subscription {
       if (!unchanged || repeatForWait)
         contentItems.push({ type: "inputImage", imageUrl });
       active.pending = false;
+      active.stopRoundtrip = telemetry.timer("provider_roundtrip_ms");
       this.server.send({ id, result: { success: true, contentItems } });
       active.frameChanged = Boolean(hash && active.lastFrame && !unchanged);
       active.lastFrame = hash;

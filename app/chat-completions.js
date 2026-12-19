@@ -1,3 +1,5 @@
+const { complexRequest } = require("./profiles");
+const telemetry = require("./telemetry");
 const { conversation } = require("./conversation");
 const { Speech, noTranscript } = require("./speech");
 const { readMessage, IncompleteResponseError } = require("./chat-stream");
@@ -156,6 +158,11 @@ class ChatCompletions {
           turn.signal,
           AbortSignal.timeout(90000),
         ]);
+        this.reasoningContext = {
+          complex: complexRequest(text),
+          recovery: i > 0,
+        };
+        const stopRoundtrip = telemetry.timer("provider_roundtrip_ms");
         const res = await this.request(endpoint, {
           method: "POST",
           redirect: "error",
@@ -187,6 +194,7 @@ class ChatCompletions {
           label,
         );
         if (turn.signal.aborted) return;
+        stopRoundtrip();
         if (!message) throw Error("No response from " + label + ".");
         if (!message.tool_calls?.length) {
           if (typeof message.content !== "string" || !message.content.trim())
@@ -222,7 +230,9 @@ class ChatCompletions {
         } catch {
           throw Error("Invalid tool arguments from " + label + ".");
         }
-        const result = await this.act(validate(parsed?.steps));
+        const result = await this.act(
+          (this.validateSteps || validate)(parsed?.steps),
+        );
         if (turn.signal.aborted) return;
         messages.at(-1).content.splice(1);
         messages.push(message, {
@@ -243,7 +253,7 @@ class ChatCompletions {
   }
   // Services with another request format replace these two.
   payload(messages, dialogue) {
-    const { name, description, parameters } = tool;
+    const { name, description, parameters } = this.desktopTool || tool;
     return {
       model: this.model,
       ...(this.constructor.stream ? { stream: true } : {}),

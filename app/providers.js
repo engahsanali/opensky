@@ -1,3 +1,4 @@
+const { normalizeProfile } = require("./profiles");
 const { languageCode } = require("./languages");
 const { localModel, studioId } = require("./local-services");
 const { normalizeBaseUrl } = require("./gateway-url");
@@ -182,6 +183,7 @@ function saveConfig(config, prefs, storage, env = process.env) {
     ...config,
     provider: id,
     models: { ...config.models, [id]: model },
+    profile: normalizeProfile(prefs.profile ?? config.profile),
     slow: !!prefs.slow,
     reviewMode: reviewModes.includes(prefs.reviewMode)
       ? prefs.reviewMode

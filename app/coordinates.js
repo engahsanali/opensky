@@ -13,6 +13,7 @@ function metadata({
   imageHeight = height,
   dpiScale = 1,
   monitorId = "primary",
+  windowId,
   timestamp = Date.now(),
 }) {
   if (
@@ -25,6 +26,7 @@ function metadata({
   return Object.freeze({
     captureId,
     monitorId,
+    ...(windowId == null ? {} : { windowId }),
     physicalOriginX: x,
     physicalOriginY: y,
     physicalWidth: width,

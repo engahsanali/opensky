@@ -127,6 +127,14 @@ public sealed partial class ActiveWindow {
     switch (r.method) {
       case "matches": case "checkTarget": return true;
       case "invoke": case "press": return Press();
+      case "pressFocused":
+        if ((r.value != "Enter" && r.value != "Tab") || target.Current.IsPassword ||
+            !target.Current.IsEnabled || !target.Current.HasKeyboardFocus) return false;
+        int code = r.value == "Enter" ? 13 : 9;
+        return Send(new InputEvent[] {
+          new InputEvent { type = "key", key = code },
+          new InputEvent { type = "key", key = code, up = true }
+        });
       case "focus":
         if (!controls[0].focusable || !Active()) return false;
         target.SetFocus();
@@ -138,7 +146,7 @@ public sealed partial class ActiveWindow {
             ((ValuePattern)value).Current.IsReadOnly || target.Current.IsPassword ||
             !target.Current.HasKeyboardFocus || !target.Current.IsEnabled || !Active()) return false;
         ((ValuePattern)value).SetValue(r.value);
-        return true;
+        return Active() && target.Current.HasKeyboardFocus && ((ValuePattern)value).Current.Value == r.value;
       default: return false;
     }
   }

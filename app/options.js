@@ -4,7 +4,9 @@ const { pointerMode } = require("./input-guard");
 // Settings apply one at a time, as soon as someone changes them. Each has its
 // own check, so a window can't store anything else.
 const flag = (value) => typeof value === "boolean";
+const { normalizeProfile } = require("./profiles");
 const options = {
+  profile: (value) => normalizeProfile(value) === value,
   voice: flag,
   autoListen: flag,
   localVoice: flag,

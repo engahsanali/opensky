@@ -763,6 +763,16 @@ On X11 it sends a picture of all your displays, not only the main one. There’s
 
 ## Settings
 
+**Your AI → Execution profile.** Balanced starts with low reasoning and uses medium effort for complex requests or recovery on supported models. Fast asks for low effort and priority where available, which may cost more. Accurate asks for high effort and checks targets again. Local limits model batches to one action and adds verification. It keeps the selected connection. Choose an on-device provider separately to keep inference local. ChatGPT checks your account's model list and service tiers. Astra is also listed for OpenAI and OpenRouter.
+
+On Windows, sharing control hints lets supported desktop models refer to named editable fields by a temporary ID. A control batch has up to five steps. It can focus a field, replace its value and finish with Enter or Tab. Opensky stops on takeover, a changed target, a dialog, an uncertain result or a step requiring approval. It never resumes the remaining steps automatically. Ordinary commands keep their existing review rules.
+
+Each capture still checks the current screen locally. Identical images can reuse encoding or dimensions. Realtime can omit a repeated image within a turn when fresh control hints are available.
+
+### Local diagnostics
+
+The in-process module `app/telemetry.js` retains up to 4,096 numeric samples per metric. `summary()` reports nearest-rank percentiles and returns null for empty ranges. Timings can overlap, for example capture includes encoding. Count events are recorded individually. Only mark a confirmed false pause with `record("false_pause_count")` during evaluation. A retry alone does not establish a false pause. `jsonl()` returns numeric samples and fixed metric names for optional export. No files are written automatically.
+
 Settings open inside the bar, one page at a time. There’s no Save button, except for your instructions. Changes count right away.
 
 | Page | What you can change | Starts as |

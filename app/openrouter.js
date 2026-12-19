@@ -12,10 +12,17 @@ async function catalog(request = fetch) {
 }
 
 // Short answers matter more than long thinking for one click at a time.
-const quick = (model) =>
+const quick = ({ model, profile, reasoningContext }) =>
   ["google/gemini-3.5-flash", "google/gemini-4-neon"].includes(model) ||
   model.startsWith("openai/gpt-6")
-    ? { reasoning: { effort: "low" } }
+    ? {
+        reasoning: {
+          effort: require("./profiles").executionProfile(
+            profile,
+            reasoningContext,
+          ).effort,
+        },
+      }
     : {};
 
 class OpenRouter extends ChatCompletions {
@@ -25,7 +32,7 @@ class OpenRouter extends ChatCompletions {
   static headers = { "X-Title": "Opensky" };
   static rate = 24000;
   options() {
-    return quick(this.model);
+    return quick(this);
   }
   async voiceReady() {
     if (!this.audioEnabled)
@@ -40,7 +47,7 @@ class OpenRouterText extends WhisperGateway {
   static endpoint = OpenRouter.endpoint;
   static headers = OpenRouter.headers;
   options() {
-    return quick(this.model);
+    return quick(this);
   }
 }
 module.exports = { OpenRouter, OpenRouterText, catalog };

@@ -526,3 +526,36 @@ test("ChatGPT routes numbered Whisper commands locally", async () => {
   assert.deepEqual(events, ["Local: Show numbers"]);
   assert(!bot.server.messages.some((m) => m.method === "turn/start"));
 });
+
+test("Astra turns respect adaptive effort and advertised priority", async () => {
+  class Astra extends Mock {
+    async request(method, p) {
+      if (method === "model/list")
+        return {
+          data: [
+            {
+              model: "gpt-6.3-astra",
+              inputModalities: ["image"],
+              serviceTiers: [{ id: "priority", name: "Fast" }],
+            },
+          ],
+        };
+      return super.request(method, p);
+    }
+  }
+  for (const [profile, effort] of [
+    ["balanced", "medium"],
+    ["fast", "low"],
+    ["accurate", "high"],
+  ]) {
+    const { bot } = client(Astra, { model: "gpt-6.3-astra", profile });
+    await bot.ask("Compare the totals then check them again");
+    const turn = bot.server.messages.at(-1).p;
+    assert.equal(turn.effort, effort);
+    assert.equal(
+      turn.serviceTierForTurn,
+      profile === "fast" ? "priority" : undefined,
+    );
+    bot.close();
+  }
+});

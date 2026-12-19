@@ -1,4 +1,14 @@
 const korean = {
+  "Execution profile": "실행 프로필",
+  "Uses priority when available. May cost more.":
+    "가능하면 우선 처리를 사용합니다. 비용이 더 들 수 있습니다.",
+  Balanced: "균형",
+  "Thinks longer for complex tasks.": "복잡한 작업은 더 오래 생각합니다.",
+  Accurate: "정확",
+  "Checks targets again before acting.": "실행 전에 대상을 다시 확인합니다.",
+  Local: "로컬",
+  "One action at a time. Keeps your current connection.":
+    "한 번에 한 동작만 합니다. 현재 연결을 유지합니다.",
   "Opensky did the first part, but can’t tell if it’s finished. Check the screen, then ask for the next step.":
     "Opensky가 첫 부분을 했지만 끝났는지 알 수 없습니다. 화면을 확인한 뒤 다음 단계를 요청하세요.",
   "Your voice and screen go to {service} until you stop. This can cost money.":
@@ -776,6 +786,16 @@ const korean = {
 };
 
 const simplifiedChinese = {
+  "Execution profile": "执行模式",
+  "Uses priority when available. May cost more.":
+    "可用时优先处理，可能产生额外费用。",
+  Balanced: "均衡",
+  "Thinks longer for complex tasks.": "处理复杂任务时会思考更久。",
+  Accurate: "精确",
+  "Checks targets again before acting.": "执行前再次核对目标。",
+  Local: "本地",
+  "One action at a time. Keeps your current connection.":
+    "每次执行一个操作，保留当前连接。",
   "Opensky did the first part, but can’t tell if it’s finished. Check the screen, then ask for the next step.":
     "Opensky 已完成第一部分，但无法确定是否已全部完成。请查看屏幕，然后提出下一步。",
   "Your voice and screen go to {service} until you stop. This can cost money.":
@@ -1558,6 +1578,16 @@ const simplifiedChinese = {
 };
 
 const traditionalChinese = {
+  "Execution profile": "執行模式",
+  "Uses priority when available. May cost more.":
+    "可用時優先處理，可能產生額外費用。",
+  Balanced: "均衡",
+  "Thinks longer for complex tasks.": "處理複雜任務時會思考更久。",
+  Accurate: "精確",
+  "Checks targets again before acting.": "執行前再次核對目標。",
+  Local: "本機",
+  "One action at a time. Keeps your current connection.":
+    "每次執行一個動作，保留目前的連線。",
   "Opensky did the first part, but can’t tell if it’s finished. Check the screen, then ask for the next step.":
     "Opensky 已完成第一部分，但無法確定是否已全部完成。請查看螢幕，然後提出下一步。",
   "Your voice and screen go to {service} until you stop. This can cost money.":

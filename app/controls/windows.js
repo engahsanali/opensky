@@ -310,7 +310,7 @@ function createAdapter(
     matches: (options) => run("matches", options),
     press: (options) => run("press", options),
     ...Object.fromEntries(
-      ["focus", "setValue", "invoke"].map((method) => [
+      ["focus", "setValue", "invoke", "pressFocused"].map((method) => [
         method,
         (options) => change(method, options, daemon),
       ]),
@@ -455,6 +455,14 @@ async function change(
     !token(control?.id) ||
     !(await client.connected) ||
     signal?.aborted
+  )
+    return false;
+  if (
+    method === "pressFocused" &&
+    (!["Enter", "Tab"].includes(value) ||
+      control.sensitive ||
+      control.isPassword ||
+      control.password)
   )
     return false;
   if (
