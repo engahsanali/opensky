@@ -2,7 +2,7 @@ const { spawn } = require("node:child_process");
 const { createHash } = require("node:crypto");
 const { createInterface } = require("node:readline");
 const { homedir, tmpdir } = require("node:os");
-const { join, dirname, delimiter } = require("node:path");
+const { join, dirname, delimiter, relative } = require("node:path");
 const { existsSync, realpathSync } = require("node:fs");
 const {
   tool,
@@ -16,12 +16,21 @@ const { ready, transcribe } = require("./local-services");
 const { instructions } = require("./realtime");
 const { Speech, noTranscript } = require("./speech");
 const { takeProviderEnvironment } = require("./providers");
-const { connectorPath } = require("./connector");
+const {
+  connectorPath,
+  discoverWindowsConnector,
+  windowsConnectorPaths,
+  managedMissing,
+  missingComponents,
+} = require("./connector");
 
 function command() {
   const own = connectorPath();
   if (own && existsSync(own)) return [own, []];
   const win = process.platform === "win32";
+  const desktopDirs = win ? windowsConnectorPaths() : [];
+  const installed = win && discoverWindowsConnector(undefined, desktopDirs);
+  if (installed) return [installed, []];
   const home = homedir();
   const folders = [
     join(home, ".local", "bin"),
@@ -35,9 +44,15 @@ function command() {
         ]),
     ...(process.env.PATH || "").split(delimiter),
   ];
+  // Standalone CLI shims on PATH may resolve their own runtime. Never
+  // mistake a partial desktop installation for one of those shims.
+
+  const missing = win ? managedMissing() : [];
   for (const dir of folders.filter(Boolean)) {
     const file = join(dir, win ? "codex.exe" : "codex");
     if (existsSync(file)) {
+      if (win && desktopDirs.some((root) => relative(root, dir) === ""))
+        continue;
       const real = realpathSync(file);
       if (!real.endsWith(".js")) return [file, []];
       const node = join(dirname(file), "node");
@@ -46,6 +61,16 @@ function command() {
     const js = join(dir, "node_modules", "@openai", "codex", "bin", "codex.js");
     if (win && existsSync(js)) return ["node.exe", [js]];
   }
+  if (win) {
+    for (const dir of desktopDirs) {
+      if (missingComponents(dir).length === 1)
+        throw Error(
+          "Codex connector is missing " + missingComponents(dir).join(", "),
+        );
+    }
+  }
+  if (missing.length)
+    throw Error("Codex connector is missing " + missing.join(", "));
   throw Error(
     "Sign in with ChatGPT in Settings first. Opensky adds the Codex CLI for you.",
   );

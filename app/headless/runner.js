@@ -9,20 +9,14 @@ const {
   macText,
 } = require("../input-guard");
 const { createOpen } = require("./open");
+const coordinates = require("../coordinates");
 
 // Both need Electron (desktop capture and the image clipboard).
 const unsupported = ["copy_region", "record"];
 const marks = ["label", "box", "line"];
 
 function toScreen(bounds, { x, y }) {
-  return {
-    x:
-      bounds.x +
-      Math.min(bounds.width - 1, Math.round((x * bounds.width) / 1000)),
-    y:
-      bounds.y +
-      Math.min(bounds.height - 1, Math.round((y * bounds.height) / 1000)),
-  };
+  return coordinates.toPhysical(coordinates.metadata(bounds), { x, y });
 }
 
 // Rejects the whole batch before any input.

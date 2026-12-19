@@ -6,6 +6,7 @@ const fs = require("node:fs/promises");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
 const { linux } = require("../linux");
+const coordinates = require("../coordinates");
 
 // A cancel stops the helper, so the files it writes can be removed.
 function run(file, args, signal) {
@@ -14,6 +15,7 @@ function run(file, args, signal) {
       file,
       args,
       {
+        windowsHide: true,
         encoding: "buffer",
         timeout: 15000,
         maxBuffer: 64 * 1024 * 1024,
@@ -79,6 +81,7 @@ const windowId = (value, format) =>
   format.test(value) && !/^(0x)?0+$/i.test(value) ? value : null;
 
 function x11(exec, env) {
+  let latestBounds;
   if (env.WAYLAND_DISPLAY)
     throw Error("Screen capture requires Hyprland or an X11 session.");
   if (!env.DISPLAY) throw Error("No X11 display. Set DISPLAY to capture.");
@@ -90,7 +93,7 @@ function x11(exec, env) {
       .split(/\s+/)
       .map(Number);
     if (!(width > 0 && height > 0)) throw Error("Cannot read the X11 screen.");
-    return { x: 0, y: 0, width, height };
+    return (latestBounds = { x: 0, y: 0, width, height });
   }
   const grab = (r) => [
     "-loglevel",
@@ -109,6 +112,7 @@ function x11(exec, env) {
   ];
   return {
     bounds,
+    captureBounds: () => latestBounds,
     // The focused window's ID, as a decimal X11 window ID.
     focus: async () =>
       windowId(
@@ -161,7 +165,9 @@ function x11(exec, env) {
 // grim works in logical layout coordinates, like hyprctl and the driver.
 function hyprland(exec, env) {
   const driver = linux(env, exec);
+  let latestBounds;
   return {
+    captureBounds: () => latestBounds,
     bounds: async () => {
       const { x, y, width, height } = await driver.monitor();
       return { x, y, width, height };
@@ -176,6 +182,7 @@ function hyprland(exec, env) {
       ),
     async frame(signal) {
       const m = await driver.monitor();
+      latestBounds = m;
       const scale = Math.min(1, 1440 / Math.max(m.width, m.height));
       return jpeg(
         await guard(exec, signal)("grim", [
@@ -193,6 +200,7 @@ function hyprland(exec, env) {
     },
     async crop(arg, signal) {
       const m = await driver.monitor();
+      latestBounds = m;
       const r = region(arg, m.width, m.height);
       const geometry =
         m.x + r.x + "," + (m.y + r.y) + " " + r.width + "x" + r.height;
@@ -245,6 +253,29 @@ const pngSize = (b) => ({
   width: b.readUInt32BE(16),
   height: b.readUInt32BE(20),
 });
+function imageSize(image, fallback) {
+  const b = Buffer.from(image.slice(image.indexOf(",") + 1), "base64");
+  if (
+    b.length >= 24 &&
+    b.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))
+  )
+    return pngSize(b);
+  if (b[0] === 0xff && b[1] === 0xd8) {
+    for (let offset = 2; offset + 8 < b.length;) {
+      if (b[offset] !== 0xff) break;
+      const marker = b[offset + 1];
+      if ([0xc0, 0xc1, 0xc2].includes(marker))
+        return {
+          width: b.readUInt16BE(offset + 7),
+          height: b.readUInt16BE(offset + 5),
+        };
+      const length = b.readUInt16BE(offset + 2);
+      if (length < 2) break;
+      offset += length + 2;
+    }
+  }
+  return fallback;
+}
 
 async function scratch(work) {
   const dir = await fs.mkdtemp(path.join(tmpdir(), "opensky-capture-"));
@@ -380,7 +411,29 @@ $t.Save($o,$c,$p)
   );
 }
 
-function windows(exec, win) {
+function windows(exec, win, capture) {
+  async function grab(signal, region) {
+    if (!capture || signal?.aborted) return null;
+    const format = region ? "png" : "jpeg";
+    const shot = await capture({
+      format,
+      region,
+      maxSide: region ? 0 : 1440,
+      signal,
+    });
+    if (!shot) return null;
+    const image = "data:image/" + format + ";base64," + shot.data;
+    return coordinates.remember(
+      image,
+      coordinates.metadata({
+        ...shot,
+        x: shot.physicalOriginX,
+        y: shot.physicalOriginY,
+        width: shot.physicalWidth,
+        height: shot.physicalHeight,
+      }),
+    );
+  }
   const powershell = async (script, signal) => {
     const out = String(
       await guard(exec, signal)("powershell.exe", [
@@ -400,12 +453,23 @@ function windows(exec, win) {
       const { x, y } = win.cursor();
       return { x, y };
     },
-    frame: async (signal) => jpeg(await powershell(shot("frame"), signal)),
+    frame: async (signal) =>
+      (await grab(signal)) ?? jpeg(await powershell(shot("frame"), signal)),
     async crop(arg, signal) {
       const r = {};
       for (const k of ["x", "y", "w", "h"]) {
         r[k] = Number(arg[k]);
         if (!Number.isFinite(r[k])) throw Error("Invalid crop region.");
+      }
+      if (capture) {
+        const b = win.bounds();
+        const rect = region(r, b.width, b.height);
+        const image = await grab(signal, {
+          ...rect,
+          x: b.x + rect.x,
+          y: b.y + rect.y,
+        });
+        if (image) return image;
       }
       return png(await powershell(shot("crop", r), signal));
     },
@@ -417,14 +481,61 @@ function createScreen({
   env = process.env,
   exec = run,
   native,
+  capture = platform === "win32" && !native && exec === run
+    ? require("../controls/windows").captureScreen
+    : null,
 } = {}) {
-  if (platform === "darwin") return mac(exec, native || quartz());
-  if (platform === "win32") return windows(exec, native || user32());
-  if (platform === "linux")
-    return env.HYPRLAND_INSTANCE_SIGNATURE
+  let backend;
+  if (platform === "darwin") backend = mac(exec, native || quartz());
+  else if (platform === "win32")
+    backend = windows(exec, native || user32(), capture);
+  else if (platform === "linux")
+    backend = env.HYPRLAND_INSTANCE_SIGNATURE
       ? hyprland(exec, env)
       : x11(exec, env);
-  throw Error("Screen capture is not supported on " + platform + ".");
+  else throw Error("Screen capture is not supported on " + platform + ".");
+  const frame = backend.frame.bind(backend);
+  const crop = backend.crop.bind(backend);
+  backend.crop = async (arg, signal) => {
+    const image = await crop(arg, signal);
+    if (signal?.aborted) throw Error("Cancelled");
+    if (capture && coordinates.captureMetadata(image)) return image;
+    const bounds = await (backend.captureBounds?.() || backend.bounds());
+    if (signal?.aborted) throw Error("Cancelled");
+    const r = region(arg, bounds.width, bounds.height);
+    const size = imageSize(image, { width: r.width, height: r.height });
+    coordinates.remember(
+      image,
+      coordinates.metadata({
+        x: bounds.x + r.x,
+        y: bounds.y + r.y,
+        width: r.width,
+        height: r.height,
+        imageWidth: size.width,
+        imageHeight: size.height,
+      }),
+    );
+    return image;
+  };
+  backend.frame = async (signal) => {
+    const image = await frame(signal);
+    if (signal?.aborted) throw Error("Cancelled");
+    if (capture && coordinates.captureMetadata(image)) return image;
+    const bounds = await (backend.captureBounds?.() || backend.bounds());
+    if (signal?.aborted) throw Error("Cancelled");
+    const size = imageSize(image, fit(bounds.width, bounds.height));
+    coordinates.remember(
+      image,
+      coordinates.metadata({
+        ...bounds,
+        imageWidth: size.width,
+        imageHeight: size.height,
+      }),
+    );
+    return image;
+  };
+  backend.captureMetadata = coordinates.captureMetadata;
+  return backend;
 }
 
 module.exports = { createScreen, fit, region, run };

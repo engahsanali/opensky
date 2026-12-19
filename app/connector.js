@@ -39,9 +39,86 @@ function useConnectorFolder(dir) {
   folder = dir;
 }
 const installed = (file) => {
-  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
-  return stat?.isFile() && stat.size > 0;
+  try {
+    const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+    return stat?.isFile() && stat.size > 0;
+  } catch (error) {
+    if (["ENOENT", "EACCES", "EPERM"].includes(error.code)) return false;
+    throw error;
+  }
 };
+function missingComponents(dir, platform = process.platform) {
+  const suffix = platform === "win32" ? ".exe" : "";
+  return ["codex", "codex-code-mode-host"]
+    .map((name) => name + suffix)
+    .filter((name) => !installed(path.join(dir, name)));
+}
+// A standard user can open their registered package but usually cannot
+// enumerate WindowsApps. Ask Windows for the current user's package names.
+function registeredPackages() {
+  if (process.platform !== "win32") return [];
+  try {
+    const list = require("koffi")
+      .load("kernel32.dll")
+      .func(
+        "int GetPackagesByPackageFamily(const char16_t *, _Inout_ uint32_t *, void *, _Inout_ uint32_t *, void *)",
+      );
+    const count = [0],
+      size = [0],
+      family = "OpenAI.Codex_2p2nqsd0c76g0";
+    if (
+      list(family, count, null, size, null) !== 122 ||
+      count[0] > 128 ||
+      size[0] > 65536
+    )
+      return [];
+    const names = Buffer.alloc(size[0] * 2);
+    const pointers = Buffer.alloc(count[0] * 8);
+    if (list(family, count, pointers, size, names) !== 0) return [];
+    return names.toString("utf16le").split("\0").filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+function windowsConnectorPaths({
+  env = process.env ?? {},
+  readdir = fs.readdirSync,
+  registered = env === process.env ? registeredPackages : () => [],
+} = {}) {
+  const roots = [];
+  if (env.LOCALAPPDATA)
+    roots.push(path.join(env.LOCALAPPDATA, "OpenAI", "Codex", "bin"));
+  const apps = path.join(
+    env.ProgramFiles || "C:\\Program Files",
+    "WindowsApps",
+  );
+  const names = registered();
+  try {
+    names.push(...readdir(apps));
+  } catch (error) {
+    if (!["ENOENT", "EACCES", "EPERM"].includes(error.code)) throw error;
+  }
+  const packages = [...new Set(names)]
+    .filter((name) => /^OpenAI\.Codex_[^\\/]+$/.test(name))
+    .sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
+  for (const name of packages)
+    roots.push(path.join(apps, name, "app", "resources"));
+  return roots;
+}
+function discoverWindowsConnector(
+  options,
+  dirs = windowsConnectorPaths(options),
+) {
+  for (const dir of dirs)
+    if (!missingComponents(dir, "win32").length)
+      return path.join(dir, "codex.exe");
+  return "";
+}
+function managedMissing() {
+  if (!folder) return [];
+  const missing = missingComponents(path.join(folder, version));
+  return missing.length === 1 ? missing : [];
+}
 function connectorPath() {
   if (!folder) return "";
   const bin = path.join(folder, version);
@@ -49,8 +126,8 @@ function connectorPath() {
   return installed(cli) && installed(path.join(bin, host)) ? cli : "";
 }
 
-// Reads one file out of a tar stream. Names in the archive never become
-// paths: anything but the expected program is skipped.
+// Stream only regular files selected by the caller. The runtime selector
+// restricts output to validated basenames inside the managed directory.
 class Extract extends Writable {
   constructor(wanted, output) {
     super();
@@ -99,9 +176,16 @@ class Extract extends Writable {
       const name = (prefix ? prefix + "/" : "") + text(0, 100);
       this.left = size;
       this.padding = (512 - (size % 512)) % 512;
-      if (name === this.wanted && ["0", "\0", ""].includes(text(156, 157))) {
-        if (!size || this.found) throw new DownloadError("changed");
-        this.file = fs.openSync(this.output, "wx", 0o755);
+      const output =
+        typeof this.wanted === "function"
+          ? this.wanted(name)
+          : name === this.wanted
+            ? this.output
+            : null;
+      if (output && ["0", "\0", ""].includes(text(156, 157))) {
+        if (!size || (this.found && typeof this.wanted !== "function"))
+          throw new DownloadError("changed");
+        this.file = fs.openSync(output, "wx", 0o755);
       }
     }
     this.rest = data.length ? Buffer.from(data) : Buffer.alloc(0);
@@ -109,6 +193,46 @@ class Extract extends Writable {
   _destroy(error, done) {
     if (this.file != null) fs.closeSync(this.file);
     done(error);
+  }
+}
+// Keep runtime siblings from the verified package alongside the two programs.
+// Only direct regular files in its bin directory can become local filenames.
+async function extractRuntime(
+  archive,
+  target,
+  dir,
+  platform = process.platform,
+) {
+  const staged = new Map();
+  const prefix = `package/vendor/${target}/bin/`;
+  const stream = new Extract((name) => {
+    if (!name.startsWith(prefix)) return null;
+    const base = name.slice(prefix.length);
+    if (!/^[a-zA-Z0-9_.-]+$/.test(base) || base === "." || base === "..")
+      return null;
+    const output = path.join(dir, base);
+    if (installed(output)) return null;
+    if (staged.has(output)) throw new DownloadError("changed");
+    const temp = output + ".new";
+    fs.rmSync(temp, { force: true });
+    staged.set(output, temp);
+    return temp;
+  });
+  try {
+    await pipeline(fs.createReadStream(archive), createGunzip(), stream);
+    if (stream.left || stream.rest.length || stream.padding)
+      throw new DownloadError("changed");
+    for (const name of ["codex", "codex-code-mode-host"]) {
+      const component = name + (platform === "win32" ? ".exe" : "");
+      const file = path.join(dir, component);
+      if (!installed(file) && !installed(staged.get(file) || file))
+        throw Error("Codex connector is missing " + component);
+    }
+    for (const [output, temp] of staged) {
+      if (installed(temp)) fs.renameSync(temp, output);
+    }
+  } finally {
+    for (const temp of staged.values()) fs.rmSync(temp, { force: true });
   }
 }
 async function extract(archive, name, output) {
@@ -133,7 +257,9 @@ async function install({ signal, progress, request } = {}) {
   const build = builds[process.platform + "-" + process.arch];
   if (!build || !folder) throw new DownloadError("failed");
   const [target, size, digest] = build;
-  const output = connectorPath();
+  const output =
+    connectorPath() ||
+    (process.platform === "win32" && process.env && discoverWindowsConnector());
   if (output) return output;
   const archive = path.join(folder, version, "connector.tgz");
   // A crash may leave a completed file. Only trust a freshly verified
@@ -151,13 +277,8 @@ async function install({ signal, progress, request } = {}) {
     { signal, progress, request },
   );
   try {
-    for (const name of [host, program]) {
-      signal?.throwIfAborted();
-      const file = path.join(folder, version, name);
-      // Repair older installs without replacing a running executable.
-      if (!installed(file))
-        await extract(archive, `package/vendor/${target}/bin/${name}`, file);
-    }
+    signal?.throwIfAborted();
+    await extractRuntime(archive, target, path.join(folder, version));
   } finally {
     fs.rmSync(archive, { force: true });
   }
@@ -172,4 +293,9 @@ module.exports = {
   connectorPath,
   installConnector,
   extract,
+  extractRuntime,
+  missingComponents,
+  managedMissing,
+  windowsConnectorPaths,
+  discoverWindowsConnector,
 };

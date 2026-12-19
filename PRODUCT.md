@@ -987,6 +987,16 @@ Opensky keeps these in its own folder.
 
 **Code and tests.** [providers.js](app/providers.js), [preload.js](app/preload.js), [setup-preload.js](app/setup-preload.js), [menu-preload.js](app/menu-preload.js) and [review-preload.js](app/controls/review-preload.js). Tests: [preload](test/preload.test.js), [provider environment](test/provider-environment.test.js), [Codex environment](test/codex-environment.test.js).
 
+### Windows automation in this fork
+
+Run `npm run build:win-daemon` on Windows x64 before packaging. The local helper uses a randomly named pipe restricted to the signed-in user and checks its parent process. It exits with Opensky. If it cannot start, the original PowerShell reader remains available. A failed input is never replayed.
+
+A quick snapshot gives the foreground window, its monitor and as many controls as fit in a 40 ms traversal budget. A partial result cannot establish that a label is unique. Requests that need the control map use the longer scan. An ordinary button can change appearance or move if its window, control identifier, role and name still match and the new center passes a fresh hit test. Numbered choices and sensitive actions keep the stricter visual checks. Switching windows or taking control stops the click.
+
+Capture geometry stays local. It records the monitor, physical bounds, image dimensions, scale and capture time. Windows clicks use physical pixels, including negative desktop coordinates. A display change invalidates old geometry.
+
+For ChatGPT, Opensky checks the managed installation, the local Codex bin folder and registered WindowsApps packages. A desktop connector requires both `codex.exe` and `codex-code-mode-host.exe`. Managed repair keeps sibling runtime files from the verified package.
+
 ## Windows, Mac and Linux
 
 | | Mac | Windows | Linux |

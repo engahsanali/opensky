@@ -1,3 +1,4 @@
+const coordinates = require("./coordinates");
 const {
   app,
   BrowserWindow,
@@ -1194,7 +1195,7 @@ const ownPointer = !linux;
 const pointer = new Pointer({
   driver,
   cursor: () => screen.getCursorScreenPoint(),
-  toScreen: (p) => (mac ? p : screen.dipToScreenPoint(p)),
+  toScreen: (p) => p.physical || (mac ? p : screen.dipToScreenPoint(p)),
 });
 const tookMouse = (from, to) =>
   !ownPointer && movedDuringAction(config.pointerMode, from, to);
@@ -1260,21 +1261,46 @@ async function takeMedia(kind, arg) {
   if (compositor && kind !== "record") {
     let img = await capture();
     const { width, height } = img.getSize();
+    const output = await driver.monitor();
+    const remember = (image, bounds, size) =>
+      coordinates.remember(
+        image,
+        coordinates.metadata({
+          ...bounds,
+          monitorId: output.name || "primary",
+          dpiScale: output.scale || 1,
+          imageWidth: size.width,
+          imageHeight: size.height,
+        }),
+      );
     if (kind === "crop") {
       const x = Math.floor((width * arg.x) / 1000),
         y = Math.floor((height * arg.y) / 1000);
-      return img
-        .crop({
-          x,
-          y,
-          width: Math.max(1, Math.floor((width * arg.w) / 1000)),
-          height: Math.max(1, Math.floor((height * arg.h) / 1000)),
-        })
-        .toDataURL();
+      const cropped = img.crop({
+        x,
+        y,
+        width: Math.max(1, Math.floor((width * arg.w) / 1000)),
+        height: Math.max(1, Math.floor((height * arg.h) / 1000)),
+      });
+      const size = cropped.getSize();
+      return remember(
+        cropped.toDataURL(),
+        {
+          x: output.x + (output.width * x) / width,
+          y: output.y + (output.height * y) / height,
+          width: (output.width * size.width) / width,
+          height: (output.height * size.height) / height,
+        },
+        size,
+      );
     }
     if (Math.max(width, height) > 1440)
       img = img.resize(width >= height ? { width: 1440 } : { height: 1440 });
-    return "data:image/jpeg;base64," + img.toJPEG(78).toString("base64");
+    return remember(
+      "data:image/jpeg;base64," + img.toJPEG(78).toString("base64"),
+      output,
+      img.getSize(),
+    );
   }
   return new Promise((resolve, reject) => {
     const id = ++requestId;
@@ -1286,7 +1312,44 @@ async function takeMedia(kind, arg) {
       clearTimeout(timer);
       requests.delete(id);
       if (error) reject(Error(error));
-      else resolve(value);
+      else {
+        if (kind !== "record" && typeof value === "string") {
+          const display = primary();
+          let b =
+            mac || linux
+              ? display.bounds
+              : screen.dipToScreenRect(null, display.bounds);
+          if (kind === "crop") {
+            const x = Math.floor((b.width * arg.x) / 1000);
+            const y = Math.floor((b.height * arg.y) / 1000);
+            b = {
+              x: b.x + x,
+              y: b.y + y,
+              width: Math.min(
+                b.width - x,
+                Math.max(1, Math.floor((b.width * arg.w) / 1000)),
+              ),
+              height: Math.min(
+                b.height - y,
+                Math.max(1, Math.floor((b.height * arg.h) / 1000)),
+              ),
+            };
+          }
+          const size = nativeImage.createFromDataURL(value).getSize();
+          if (size.width > 0 && size.height > 0)
+            coordinates.remember(
+              value,
+              coordinates.metadata({
+                ...b,
+                monitorId: display.id,
+                dpiScale: display.scaleFactor,
+                imageWidth: size.width,
+                imageHeight: size.height,
+              }),
+            );
+        }
+        resolve(value);
+      }
     });
     ui("media", { id, kind, arg, fresh: driver.gnome && kind === "record" });
   });
@@ -1627,15 +1690,43 @@ async function execute(steps, localOnly, resolveStep) {
     }
     if (mac && !systemPreferences.isTrustedAccessibilityClient(false))
       throw Error("Allow Accessibility in Settings to control apps.");
-    const p = s.x != null &&
-      (a === "move" || pointerInput) && {
-        x:
-          bounds.x +
-          Math.min(bounds.width - 1, Math.round((s.x * bounds.width) / 1000)),
-        y:
-          bounds.y +
-          Math.min(bounds.height - 1, Math.round((s.y * bounds.height) / 1000)),
-      };
+    let p = null;
+    if (s.x != null && (a === "move" || pointerInput)) {
+      if (!mac && !linux) {
+        const desktop = screen.dipToScreenRect(null, bounds);
+        const geometry =
+          guard.observation?.geometry ||
+          coordinates.captureMetadata(guard.observation?.frame);
+        const physical = coordinates.toPhysical(
+          geometry || coordinates.metadata(desktop),
+          s,
+        );
+        // Pointer and overlay geometry use DIP. Pointer.toScreen hands the
+        // physical execution point to the native driver.
+        p = {
+          x: Math.round(
+            bounds.x +
+              ((physical.x - desktop.x) * bounds.width) / desktop.width,
+          ),
+          y: Math.round(
+            bounds.y +
+              ((physical.y - desktop.y) * bounds.height) / desktop.height,
+          ),
+          physical,
+        };
+      } else
+        p = {
+          x:
+            bounds.x +
+            Math.min(bounds.width - 1, Math.round((s.x * bounds.width) / 1000)),
+          y:
+            bounds.y +
+            Math.min(
+              bounds.height - 1,
+              Math.round((s.y * bounds.height) / 1000),
+            ),
+        };
+    }
     if (ownPointer && (a === "move" || pointerInput)) {
       // Without a place, it means where the person is pointing.
       const at = p || (await check());
@@ -1645,6 +1736,7 @@ async function execute(steps, localOnly, resolveStep) {
       if (pointerInput && visibility.park(at)) await delay(35);
       if (a.includes("click") && !localOnly) await guard.recheck(before, s);
       const send = (place) => {
+        if (!localOnly && a.includes("click")) guard.assertCurrent(before);
         if (a === "scroll") return driver.scroll(s.dy);
         tapPointer();
         return clicking(place);
@@ -2463,6 +2555,7 @@ else
     function displayChanged(_, display, metrics) {
       if (bar.isDestroyed()) return;
       if (onlyRoom(metrics)) return position();
+      coordinates.invalidateDisplays();
       if (busy || reviewing() || numbers.active || numberedEpoch === epoch)
         stop(tr("Display changed. Ask again."));
       position();

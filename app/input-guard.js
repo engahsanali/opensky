@@ -58,13 +58,44 @@ function alignWindowsPointer(target, current, screen, move, mode) {
   throw Error("Paused · The pointer moved off target");
 }
 
+const agentTag = 0x4f534b59;
+// Never infer synthetic origin from timing alone. GetAsyncKeyState returns
+// only a number, so an overlapping physical press still counts.
+function agentInput() {
+  let active;
+  return {
+    during(key, send) {
+      const previous = active;
+      active = key;
+      try {
+        return send();
+      } finally {
+        active = previous;
+      }
+    },
+    owns({ injected, extraInfo, key }) {
+      return (
+        injected === true &&
+        (Number(extraInfo) === agentTag || (active != null && active === key))
+      );
+    },
+  };
+}
+const input = agentInput();
+
 // A Windows IME or media driver can leave Hangul/Kana or Play/Pause
 // reported down indefinitely. Only discount a state that predates the
 // request. The first release or fresh press ends the exception.
 function windowsKeyboard(read) {
   const latched = new Set();
   function held(key) {
-    const state = read(key);
+    const event = read(key);
+    const state =
+      typeof event === "number"
+        ? event
+        : input.owns({ ...event, key })
+          ? 0
+          : event.state;
     if (!latched.has(key)) return state;
     if (state < 0 && !(state & 1)) return 0;
     latched.delete(key);
@@ -103,6 +134,7 @@ function windowsClick({ x, y }, [left, top, width, height], flag, count) {
       events.writeInt32LE(step(y - top, height), 12);
     }
     events.writeUInt32LE(value, i * 40 + 20);
+    events.writeUInt32LE(agentTag, i * 40 + 32);
   });
   return events;
 }
@@ -268,6 +300,9 @@ function waitForEnterRelease(held, { keys = [13], ...options }) {
 }
 
 module.exports = {
+  agentTag,
+  agentInput,
+  input,
   pointerMode,
   movedDuringAction,
   watchMovement,

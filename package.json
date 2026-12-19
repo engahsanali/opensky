@@ -33,7 +33,8 @@
     "assets": "node scripts/assets.js && node scripts/start.js scripts/covers.js",
     "demo-previews": "node scripts/start.js scripts/demo-previews.js",
     "screenshots": "node scripts/start.js scripts/screenshots.js",
-    "costs": "node scripts/costs.js"
+    "costs": "node scripts/costs.js",
+    "build:win-daemon": "node scripts/build-win-daemon.js"
   },
   "build": {
     "appId": "app.opensky.desktop",
@@ -130,6 +131,9 @@
         "!node_modules/@tesseract.js-data/eng/4.0.0/**",
         "!node_modules/@koromix/koffi-darwin-*/**",
         "!node_modules/@koromix/koffi-linux-*/**"
+      ],
+      "asarUnpack": [
+        "app/controls/bin/opensky-win-daemon.exe"
       ]
     },
     "icon": "assets/icon.png",

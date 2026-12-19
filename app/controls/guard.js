@@ -1,3 +1,4 @@
+const { captureMetadata } = require("../coordinates");
 const { setTimeout: wait } = require("node:timers/promises");
 const { controlMap, hints, hit, pointTarget, findLabel } = require("./map");
 const { cost, needsHand } = require("./cost");
@@ -169,6 +170,7 @@ class Guard {
     if (!keepAccess) this.access.close();
     this.observation = this.retry = this.cached = this.attempt = null;
     this.hovered = this.aimed = this.newest = null;
+    this.latestInput = null;
     this.sights = new Map();
     this.unverified = false;
     this.unverifiedClick = false;
@@ -189,7 +191,7 @@ class Guard {
     this.typedBefore = true;
     this.typed = null;
     if (!app || again) return;
-    if (!this.observation?.map) this.map().catch(() => {});
+    if (!this.observation?.map) this.map(false).catch(() => {});
     this.typed = {
       app: app.id,
       window: this.looked,
@@ -215,17 +217,17 @@ class Guard {
       if (same === "late") return (await this.focused())?.window === window;
       return same === true;
     }
-    await this.map();
+    await this.map(false);
     return (await this.looked) === window;
   }
   // How often the person has clicked and pressed a key. Null if nobody counts.
   hands() {
     return { clicks: this.clicks() ?? null, strokes: this.strokes() ?? null };
   }
-  map() {
+  map(full = true) {
     const bounds = this.bounds();
     const snapshot = bounds
-      ? this.access.run("snapshot")
+      ? this.access.run("snapshot", { full })
       : Promise.resolve(null);
     this.looked = snapshot.then(
       (s) => s?.window || "",
@@ -277,6 +279,7 @@ class Guard {
   saw(frame, hands) {
     const { sights } = this;
     if (frame) this.newest = frame;
+    if (frame) this.latestInput = { frame, foreground: this.inFront(), hands };
     if (!frame || !this.access.focus || sights.has(frame)) return;
     const focus = this.focusedIn(hands).then((at) => {
       if (!at && sights.get(frame) === focus) sights.delete(frame);
@@ -295,7 +298,13 @@ class Guard {
     const frame = await this.read();
     signal.throwIfAborted();
     if (!frame || hit([item], item.x, item.y) !== item) stale();
-    this.observation = { frame, map: [item] };
+    this.observation = {
+      frame,
+      geometry: captureMetadata(frame),
+      foreground: this.inFront(),
+      hands: this.hands(),
+      map: [item],
+    };
   }
   async point(text, language) {
     const target = pointTarget(text, language);
@@ -336,9 +345,15 @@ class Guard {
         this.unverifiedClick &&= this.unseen;
       }
     }
+    const input = this.latestInput?.frame === frame ? this.latestInput : null;
     const current = (this.observation = {
       frame,
+      // Collect the complete map while the model thinks. Short snapshots
+      // are sufficient for window-only checks, never for label uniqueness.
       map: this.map(),
+      geometry: captureMetadata(frame),
+      foreground: input?.foreground ?? this.inFront(),
+      hands: input?.hands ?? this.hands(),
       focus: this.sights.get(frame) ?? null,
     });
     if (!share) return "";
@@ -350,6 +365,62 @@ class Guard {
     this.cached = null;
     if (!cached || performance.now() - cached.at >= 180) return null;
     return cached;
+  }
+
+  async verifyWindow(expected, check) {
+    if (!expected) return;
+    const { signal } = this;
+    for (let i = 0; i < 3; i++) {
+      signal.throwIfAborted();
+      const now = this.inFront();
+      if (now === expected) return;
+      if (now || i === 2) stale();
+      await this.delay(25);
+      await check();
+    }
+  }
+  untouched(hands, allowed) {
+    if (!hands) return;
+    const now = this.hands();
+    for (const [key, approval] of [
+      ["clicks", "click"],
+      ["strokes", "keys"],
+    ]) {
+      if (
+        hands[key] != null &&
+        now[key] - hands[key] > Number(allowed === approval)
+      )
+        throw Error("Paused \u00b7 You took control");
+    }
+  }
+  // Only a center activation follows a moved control. Coordinate clicks
+  // never inherit an old position or a new identity from a label alone.
+  async reacquire(item, check) {
+    const { signal } = this;
+    const matches = () => this.access.run("matches", item.target);
+    const same = await matches();
+    signal.throwIfAborted();
+    if (same === true) return item;
+    if (same !== false) stale();
+    const rows = await this.map(true);
+    signal.throwIfAborted();
+    await check();
+    const { window, control } = item.target;
+    const found = rows.filter(
+      (row) =>
+        row.target.window === window && row.target.control.id === control.id,
+    );
+    const [next] = found;
+    if (
+      found.length !== 1 ||
+      next.role !== item.role ||
+      next.target.control.name !== control.name ||
+      hit(rows, next.x, next.y) !== next ||
+      (await this.access.run("matches", next.target)) !== true
+    )
+      stale();
+    signal.throwIfAborted();
+    return next;
   }
   async before(step, check, { requireReview = false } = {}) {
     const { signal, observation } = this;
@@ -364,7 +435,7 @@ class Guard {
     if (this.strayed && keys(step))
       throw Error("Paused · Waiting for a new screen.");
     const click = step.action.includes("click");
-    const item =
+    let item =
       click && step.x != null && observation
         ? hit(await (observation.map ??= this.map()), step.x, step.y)
         : null;
@@ -374,6 +445,8 @@ class Guard {
       if (repeats(this.attempt, this.retry))
         throw Error("Paused · That action had no visible effect.");
     }
+    const foreground = click && (observation?.foreground || this.inFront());
+    if (click) this.untouched(observation?.hands);
     const review = needsReview(step, item);
     if (step.action === "move" && step.x != null && observation) {
       const now = await this.read();
@@ -395,7 +468,12 @@ class Guard {
       : null;
     signal.throwIfAborted();
     if (!observation && !this.observation)
-      this.observation = { frame, map: null, focus: seen };
+      this.observation = {
+        frame,
+        geometry: captureMetadata(frame),
+        map: null,
+        focus: seen,
+      };
     // A saved sequence can outlive the connection for which someone
     // reduced model prompts. Always review its sensitive steps.
     const app = review ? this.front() : null;
@@ -434,6 +512,16 @@ class Guard {
     // This also protects unlabelled controls and apps with no accessibility API.
     // The bar and the question can still be in the first picture after it closed,
     // so look again for a moment. A change that stays still stops the step.
+    const centered = centerButton(step, item);
+    const original = item;
+    const semantic =
+      !!item && !kind && item.number == null && step.action === "click";
+    const verify = async () => {
+      await check();
+      await this.verifyWindow(foreground, check);
+      if (click) this.untouched(observation?.hands, allowed);
+      signal.throwIfAborted();
+    };
     for (let looks = allowed ? 4 : 1; ;) {
       const now = await this.read();
       signal.throwIfAborted();
@@ -457,20 +545,33 @@ class Guard {
         this.aimed = at;
       }
       if (this.patchMatches(frame, now, step, area)) break;
+      if (now && semantic) {
+        await verify();
+        if (centered) item = await this.reacquire(item, verify);
+        else if ((await this.access.run("matches", item.target)) !== true)
+          stale();
+        break;
+      }
       if (!--looks) stale();
       await this.delay(100);
       signal.throwIfAborted();
       await check();
     }
-    await check();
-    if (!item) return { frame };
-    if (centerButton(step, item)) {
+    await verify();
+    const context = {
+      frame,
+      foreground,
+      semantic,
+      hands: click ? this.hands() : null,
+    };
+    if (!item) return context;
+    if (centered) {
       // Native activation can await a slow app. Preserve takeover while it runs.
       let paused;
       const poll = setInterval(
         () =>
           Promise.resolve()
-            .then(() => check())
+            .then(verify)
             .catch((error) => {
               if (!signal.aborted && !paused) {
                 paused = error;
@@ -482,7 +583,7 @@ class Guard {
       let ok;
       const hands = this.hands();
       try {
-        ok = await this.access.run("press", { ...item.target, check });
+        ok = await this.access.run("press", { ...item.target, check: verify });
       } finally {
         clearInterval(poll);
       }
@@ -490,8 +591,9 @@ class Guard {
       signal.throwIfAborted();
       // The button didn't answer in time and nothing was pressed. The pointer
       // clicks it instead, if it still looks the same.
+      if (ok === "unsent" && item !== original) stale();
       if (ok === "unsent")
-        return { frame, target: item.target, unanswered: true };
+        return { ...context, target: item.target, unanswered: true };
       // A timed-out activation may have succeeded. Never send a second click.
       if (!ok)
         throw Error(
@@ -499,7 +601,7 @@ class Guard {
         );
       return { pressed: true, hands };
     }
-    return { frame, target: item.target };
+    return { ...context, target: item.target };
   }
   // Typing takes a while, and by clicking the person can choose another box, or
   // another chat in the same one. Call this before each part of the text. A page
@@ -511,7 +613,17 @@ class Guard {
         throw Error("Paused · You took control");
     };
   }
-  async recheck({ target, frame, unanswered }, step) {
+  // Pointer.borrow waits for the mouse and moves it after the patch check.
+  // Check synchronously again at dispatch, with no further await before input.
+  assertCurrent({ foreground, hands }) {
+    this.signal.throwIfAborted();
+    this.untouched(hands);
+    if (foreground && this.inFront() !== foreground) stale();
+  }
+  async recheck(
+    { target, frame, unanswered, foreground, semantic, hands },
+    step,
+  ) {
     const { signal } = this;
     const same =
       target &&
@@ -527,7 +639,14 @@ class Guard {
     } else if (target && same !== true) stale();
     const now = await this.read();
     signal.throwIfAborted();
-    if (!this.patchMatches(frame, now, step)) stale();
+    if (
+      !now ||
+      (!this.patchMatches(frame, now, step) && !(semantic && same === true))
+    )
+      stale();
+    await this.verifyWindow(foreground, () => signal.throwIfAborted());
+    this.untouched(hands);
+    signal.throwIfAborted();
   }
   // A button can light up under the pointer that Opensky itself put there. The
   // spot looked the same right before, so its new look is what a click there
@@ -694,7 +813,14 @@ class Guard {
     this.cached = { frame, hands, at: performance.now() };
     // Another complete call can arrive in this same model response.
     // Keep its baseline, but never reuse the previous control identities.
-    this.observation = { frame, map: null, focus: at };
+    this.observation = {
+      frame,
+      geometry: captureMetadata(frame),
+      foreground: this.inFront(),
+      hands,
+      map: null,
+      focus: at,
+    };
     // What was seen before this input no longer counts.
     this.sights.clear();
     if (at) this.sights.set(frame, Promise.resolve(at));

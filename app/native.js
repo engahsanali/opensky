@@ -1,8 +1,11 @@
 // Bind once. No shell or helper process on the input path.
 const ffi = require("koffi");
+const { physicalPoint } = require("./coordinates");
 const {
   windowsKeys,
   windowsKeyboard,
+  agentTag,
+  input,
   windowsTyping,
   windowsClick,
   countPresses,
@@ -154,7 +157,9 @@ function windows() {
       (unicode ? 4 : extended.has(code) ? 1 : 0) | (down ? 0 : 2),
       12,
     );
-    if (!send(1, b, 40)) throw Error("Windows blocked input to this window.");
+    b.writeUInt32LE(agentTag, 24);
+    if (!input.during(code, () => send(1, b, 40)))
+      throw Error("Windows blocked input to this window.");
   }
   return {
     active,
@@ -197,6 +202,7 @@ function windows() {
     waitForApprovalRelease: (options) => waitForApprovalRelease(held, options),
     waitForEnterRelease: (options) => waitForEnterRelease(held, options),
     move: (p) => {
+      p = physicalPoint(p);
       if (!move(p.x, p.y)) throw Error("Windows could not move the pointer.");
     },
     // Keep the pointer on one spot for a moment. A click goes wherever it is
@@ -213,10 +219,12 @@ function windows() {
       const area = [76, 77, 78, 79].map((index) => metric(index));
       const events = windowsClick(p, area, flag, count);
       const size = events.length / 40;
-      if (send(size, events, 40) !== size)
+      if (
+        input.during(flag === 8 ? 2 : 1, () => send(size, events, 40)) !== size
+      )
         throw Error("Windows blocked input to this window.");
     },
-    scroll: (dy) => mouse(2048, 0, 0, -dy >>> 0, 0),
+    scroll: (dy) => mouse(2048, 0, 0, -dy >>> 0, agentTag),
     key: (code, down) => key(code, down),
     type(value) {
       for (let i = 0; i < value.length; i++)
