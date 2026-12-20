@@ -112,7 +112,12 @@ class Speech {
   decide() {
     if (this.quiet < this.pauseBlocks || this.loud) return;
     const { pending } = this;
-    if (!pending) return this.hear(true);
+    if (!pending) {
+      // After a false endpoint, wait for the full pause instead of queuing
+      // more guesses during dictation. end() submits the complete clip.
+      if (this.decodeAt && this.attempts) return;
+      return this.hear(true);
+    }
     if (!pending.settled || pending.stale) return;
     const { text, error, last } = pending;
     if (text) {
@@ -165,7 +170,7 @@ class Speech {
       if (talking) this.discardTranscript();
       else if (loud && this.pending) this.pending.stale = true;
       if (!loud) this.discardPartial();
-      if (talking && !this.partialRequest) {
+      if (talking && this.onPartial && !this.partialRequest) {
         this.partialBlocks++;
         if (this.partialBlocks >= 15) {
           this.partialBlocks = 0;
@@ -173,11 +178,18 @@ class Speech {
         }
       }
       this.quiet = talking ? 0 : this.quiet + 1;
+      // On a single decoder, use one final-quality request per pause.
+      // A resumed sentence invalidates it just like any early transcript.
+      if (this.quiet === this.decodeAt && !loud && !this.attempts) {
+        this.attempts++;
+        this.hear(true);
+      }
       // Only Whisper can start early. Keep every action, screenshot and remote
       // request behind the end of speech. Limit repeat work on the local
       // server during longer dictation.
       if (
         this.recognize &&
+        !this.decodeAt &&
         this.quiet === this.pauseBlocks - 7 &&
         this.parts.length <= 150 &&
         this.attempts < 2

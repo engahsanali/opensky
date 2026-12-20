@@ -4,10 +4,14 @@ const { localModel, studioId } = require("./local-services");
 const { normalizeBaseUrl } = require("./gateway-url");
 // “clicks” is from earlier versions. Settings no longer offers it.
 const reviewModes = ["matters", "all", "never"];
-// Earlier versions also had “clicks”, or saved no answer at all. Both ask only
-// when it matters, like a new setup.
-const reviewLevel = (config) =>
-  reviewModes.includes(config.reviewMode) ? config.reviewMode : "matters";
+// Only a missing choice defaults to Never. Keep the old fallback for a
+// retired or malformed value.
+const reviewLevel = ({ reviewMode }) =>
+  reviewMode === undefined
+    ? "never"
+    : reviewModes.includes(reviewMode)
+      ? reviewMode
+      : "matters";
 // 0.8.0 saved “all” for everyone, so it doesn't show what somebody wants. Move
 // it once. `asksLess` is false until the bar has said so, and true after that or
 // after any choice in Settings, which then stays.
@@ -172,13 +176,7 @@ function saveConfig(config, prefs, storage, env = process.env) {
     throw Error("Use a locally installed model.");
   if (liveModels[id] && !liveModels[id].includes(model))
     throw Error("Select a supported Gemini Live model.");
-  // Settings resubmits the previous approval level on every save. A new
-  // connection or custom API root must not inherit it silently.
   const customRoot = id === "custom" ? normalizeBaseUrl(prefs.baseUrl) : null;
-  const connectionChanged =
-    !!config.provider &&
-    (id !== config.provider ||
-      (id === "custom" && customRoot !== config.customBaseUrl));
   const next = {
     ...config,
     provider: id,
@@ -208,8 +206,8 @@ function saveConfig(config, prefs, storage, env = process.env) {
         ? prefs.autoListen
         : config.autoListen,
   };
-  if (connectionChanged && next.reviewMode === "never")
-    next.reviewMode = "matters";
+  // A new explicit All choice must never look like the old 0.8.0 default.
+  if (prefs.reviewMode === "all") next.asksLess = true;
   if (id === "custom") {
     next.customBaseUrl = customRoot;
     if (config.customBaseUrl !== next.customBaseUrl) {

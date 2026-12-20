@@ -34,6 +34,15 @@ const english = new Intl.DisplayNames("en", {
   fallback: "none",
 });
 const name = (code) => writingSystems[code] || english.of(code) || code;
+// whisper.cpp can report an English language name or a language code.
+function detectedLanguage(value) {
+  if (typeof value !== "string") return null;
+  const lower = value.trim().toLowerCase();
+  if (whisperCodes.has(lower)) return lower;
+  for (const code of whisperCodes)
+    if (english.of(code)?.toLowerCase() === lower) return code;
+  return null;
+}
 function languageCode(value) {
   return supported.has(value) ? value : "auto";
 }
@@ -143,6 +152,7 @@ function languageCatalog() {
   return catalog;
 }
 module.exports = {
+  detectedLanguage,
   languageCatalog,
   languageInstructions,
   languageCode,

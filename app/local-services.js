@@ -1,4 +1,4 @@
-const { whisperLanguage } = require("./languages");
+const { whisperLanguage, detectedLanguage } = require("./languages");
 const { translate } = require("./i18n");
 // The only configurable part of a local endpoint is its TCP port. Never follow
 // redirects, send API credentials or route local requests through a hosted fallback.
@@ -228,7 +228,30 @@ function timeoutError(error, signal, ms, text, tr) {
   });
 }
 const whisperTimeout = 30000;
-async function transcribe(wav, request, signal, language, tr) {
+// One decoder serves the desktop. Let the current pause own it instead of
+// queuing previews that may keep running even after fetch is cancelled.
+function useWhisper(client, complete) {
+  const { speech, singleDecoder } = client;
+  const session =
+    singleDecoder && client.language === "auto" ? { remaining: 0 } : null;
+  speech.useLocalTranscription(
+    (audio, signal) =>
+      transcribe(
+        audio,
+        client.request,
+        signal,
+        client.language,
+        client.tr,
+        session,
+      ),
+    !singleDecoder && client.partial && ((text) => client.partial(text)),
+    complete,
+  );
+  if (singleDecoder) {
+    speech.decodeAt = client.profile === "fast" ? 11 : 13;
+  }
+}
+async function transcribe(wav, request, signal, language, tr, session) {
   const token = whisperLanguage(language);
   if (!token)
     throw Error(
@@ -245,11 +268,14 @@ async function transcribe(wav, request, signal, language, tr) {
     new Blob([Buffer.from(wav.split(",")[1], "base64")], { type: "audio/wav" }),
     "command.wav",
   );
-  form.append("response_format", "json");
+  const reuse = session && session.remaining > 0;
+  const selected = reuse ? session.language : token;
+  // verbose_json runs language detection even with an explicit language.
+  form.append("response_format", session && !reuse ? "verbose_json" : "json");
   form.append("temperature", "0");
-  form.append("language", token);
+  form.append("language", selected);
   form.append("translate", "false");
-  const hint = vocabulary[token];
+  const hint = vocabulary[selected];
   if (hint) form.append("prompt", hint);
   const requestSignal = AbortSignal.any([
     signal,
@@ -290,12 +316,30 @@ async function transcribe(wav, request, signal, language, tr) {
     .trim()
     .replace(/[.!?。]+$/u, "")
     .trim();
-  if (hint && hint.replace(/[.。]+$/u, "") === trimmed) return "";
-  return /^(?:\[.*\]|\(.*\)|♪.*|you|thank you|thanks for watching)$/i.test(
-    trimmed,
-  )
-    ? ""
-    : trimmed;
+  const echoed = hint && hint.replace(/[.\u3002]+$/u, "") === trimmed;
+  const result =
+    echoed ||
+    /^(?:\[.*\]|\(.*\)|♪.*|you|thank you|thanks for watching)$/i.test(trimmed)
+      ? ""
+      : trimmed;
+  if (session) {
+    signal.throwIfAborted();
+    if (!result) session.remaining = 0;
+    else if (reuse) session.remaining--;
+    else {
+      const uncertain =
+        data.detected_language_probability < 0.8 ||
+        (Array.isArray(data.segments) &&
+          data.segments.some(
+            (part) => part?.avg_logprob < -1 || part?.no_speech_prob > 0.6,
+          ));
+      session.language = detectedLanguage(
+        data.detected_language ?? data.language,
+      );
+      session.remaining = session.language && !uncertain ? 2 : 0;
+    }
+  }
+  return result;
 }
 module.exports = {
   WhisperUnavailable,
@@ -308,6 +352,7 @@ module.exports = {
   localSetup,
   studioModel,
   verifyOllama,
+  useWhisper,
   transcribe,
   timeoutError,
 };

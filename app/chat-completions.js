@@ -158,10 +158,8 @@ class ChatCompletions {
           turn.signal,
           AbortSignal.timeout(90000),
         ]);
-        this.reasoningContext = {
-          complex: complexRequest(text),
-          recovery: i > 0,
-        };
+        // Successful tool calls are normal progress. Failures exit this loop.
+        this.reasoningContext = { complex: complexRequest(text) };
         const stopRoundtrip = telemetry.timer("provider_roundtrip_ms");
         const res = await this.request(endpoint, {
           method: "POST",

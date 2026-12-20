@@ -253,7 +253,7 @@ Opensky doesn’t have an AI of its own. You choose one, and you can change it w
 | **AI-3** | A key is only ever sent to the company it belongs to. A server’s key belongs to one address and isn’t sent to another. |
 | **AI-4** | Keys are encrypted by your system. If it can’t do that, Opensky doesn’t save the key. |
 | **AI-5** | Opensky never switches to another AI by itself, and a failed ChatGPT request never turns into API charges. |
-| **AI-6** | Switching AI turns off **Share button names**, changes **Never** ask back to **Only when it matters**, and doesn’t carry over permission to listen when the bar opens. |
+| **AI-6** | Switching AI turns off **Share button names**, preserves **Ask before**, and doesn’t carry over permission to listen when the bar opens. |
 | **AI-7** | Only models that can see pictures are offered. Your own server’s models are tried with a tiny test picture, never with your screen. |
 | **AI-8** | Servers on the internet need encryption (`https`). Servers on this computer and your home network don’t, but Opensky warns you about the home network. |
 | **AI-9** | Downloads are checked against a fingerprint built into the app. They continue where they stopped, and a file that doesn’t match is deleted. |
@@ -408,6 +408,8 @@ On a Mac and on Windows, voice works as soon as you install Opensky. A speech pr
 
 **Why it feels quick.** Opensky starts turning your words into text during the short pause at the end of your sentence. If you keep talking, it throws that away and waits. A built-in command such as “Scroll down” can run in [about a quarter of a second](docs/fast-voice.md).
 
+Desktop dictation skips interim previews to keep the local decoder free. It starts decoding at 260 ms of silence (220 ms on Fast), waits at least 260 ms before accepting a command and discards the candidate if speech resumes. After a false start it waits for the full pause. Auto can reuse a detected language for two more clips in this connection. Empty results clear the hint. A language switch may take two clips to register. Choose a specific language for immediate switching.
+
 **When it thinks you’re done.** If your words are already a whole built-in command, Opensky runs it right away. Otherwise it gives you 0.9 seconds to go on, because you may be looking for the right word. If the AI gets a voice clip instead, Opensky can’t tell, so it waits a fixed 0.36 seconds, or 0.26 with **Fast**.
 
 ### Rules
@@ -558,9 +560,9 @@ This is how Opensky earns trust. It doesn’t ask about every click, because peo
 
 | Choice | What it means |
 | --- | --- |
-| **Only when it matters** | The table above. This is what everyone starts with |
+| **Only when it matters** | The table above. Choose this for sensitive actions |
 | **Every click and keystroke** | Asks before nearly everything. Good for anything sensitive |
-| **Never** | Doesn’t ask. Opensky explains the risk first |
+| **Never** | Doesn’t ask. This is the default in this fork. Numbered selections and sensitive workflow steps still ask |
 
 ### Rules
 
@@ -779,7 +781,7 @@ Settings open inside the bar, one page at a time. There’s no Save button, exce
 | --- | --- | --- |
 | **Your AI** | The account or key, the model, the speed with ChatGPT, live conversation | What you chose in setup |
 | **Voice** | On or off, the language, who hears you, listening when the bar opens | On, automatic, on your computer, listening. On Linux, the AI hears you if it can |
-| **Ask before** | [When Opensky asks](#asking-first) | Only when it matters |
+| **Ask before** | [When Opensky asks](#asking-first) | Never |
 | **Access** | [Each permission](#permissions), and one test for all of them | |
 | **Shortcut** | The keys that open Opensky | Ctrl + Space |
 | **Show Opensky in** | Menu bar or tray, Dock or taskbar, or both | Both |

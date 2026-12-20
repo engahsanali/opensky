@@ -15,7 +15,7 @@ const {
   LocalCommands,
 } = require("./commands");
 const { complete } = require("./complete");
-const { ready, transcribe } = require("./local-services");
+const { ready, useWhisper } = require("./local-services");
 const { instructions } = require("./realtime");
 const { Speech, noTranscript } = require("./speech");
 const { takeProviderEnvironment } = require("./providers");
@@ -235,19 +235,14 @@ class Subscription {
     if (this.localVoice) {
       this.shortcuts ??= new LocalCommands();
       this.request ??= fetch;
-      this.speech.useLocalTranscription(
-        (audio, signal) =>
-          transcribe(audio, this.request, signal, this.language, this.tr),
-        this.partial && ((text) => this.partial(text)),
-        (text) => {
-          // Other commands go to ChatGPT, so they wait for the rest too.
-          const step = this.shortcuts.peek(text, this.language);
-          return (
-            (!step || navigation(step)) &&
-            complete(text, this.shortcuts, this.language)
-          );
-        },
-      );
+      useWhisper(this, (text) => {
+        // Other commands go to ChatGPT, so they wait for the rest too.
+        const step = this.shortcuts.peek(text, this.language);
+        return (
+          (!step || navigation(step)) &&
+          complete(text, this.shortcuts, this.language)
+        );
+      });
     }
     this.ready = this.start();
     this.ready.catch((e) => this.fail(e.message));

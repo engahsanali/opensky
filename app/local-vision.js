@@ -10,7 +10,7 @@ const {
   ready,
   studioModel,
   verifyOllama,
-  transcribe,
+  useWhisper,
   timeoutError,
 } = require("./local-services");
 const modelTimeout = 120000;
@@ -134,12 +134,7 @@ class LocalVision {
       this.prepare,
       this.rate,
     );
-    this.speech.useLocalTranscription(
-      (audio, signal) =>
-        transcribe(audio, this.request, signal, this.language, this.tr),
-      this.partial && ((text) => this.partial(text)),
-      (text) => complete(text, this.shortcuts, this.language),
-    );
+    useWhisper(this, (text) => complete(text, this.shortcuts, this.language));
   }
   voiceReady() {
     return ready("whisper", this.request);

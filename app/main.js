@@ -805,21 +805,10 @@ handle("connect", async (choice) => {
     !whisper &&
     !!routerList?.find((m) => m.id === model)?.audio;
   next.onboarded = !!config.onboarded;
-  const before = reviewMode();
   write(next);
   chosen = "";
   stop();
   refreshSettings();
-  // “Never ask” was a choice for the AI they had. Say that it ended.
-  if (next.reviewMode !== before)
-    end("notice", {
-      title: tr("Opensky asks again"),
-      text: tr(
-        "You switched AI, so it checks with you before anything that matters.",
-      ),
-      left: { label: tr("Change"), act: "settings", page: "ask" },
-      right: { label: tr("OK"), act: "dismiss" },
-    });
   return settings();
 });
 handle("forgetKey", () => {
@@ -2061,6 +2050,7 @@ function connect() {
       chosen = model;
       refreshSettings();
     },
+    singleDecoder: true,
     audioEnabled: !!config.routerAudio,
     localVoice: mode === "chatgpt" && !!config.localVoice,
     language: languageCode(config.language),
