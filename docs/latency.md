@@ -1,5 +1,7 @@
 # How fast is Opensky?
 
+**Windows frame processing, not full turn time.** In a hidden Electron window, a synthetic 2560 × 1440 text canvas was scaled to 1440 × 810 and encoded at JPEG quality 0.78. Of 35 identical reads, the old synchronous path encoded 35 times and the new path once. After five warm-ups the median was 19.5 ms before and 8.4 ms after. With a 1024-pixel local preset it was 4.4 ms. Changing a 30 × 30 patch on every read forced 35 encodes and took 21.9 ms median on the new path. Comparing pixels costs time when everything changes; encoding is asynchronous so the renderer can handle other work. Every read still samples fresh pixels. These numbers exclude desktop acquisition, model time, speech and input; they are not a comparison with another assistant.
+
 **A local voice shortcut.** I measured **266 ms** from the last voiced audio block to a page moving in an offscreen window with Whisper and ChatGPT connected. All ten warm scrolls ran locally. Whisper alone measured **267 ms**. [Choose a setup, inspect the architecture and rerun the scroll test](fast-voice.md).
 
 **A changing screen.** In eight tests with Gemini Live, Opensky had its first action ready **0.91 to 1.58 seconds after the voice clip ended**. I used real API calls, a computer-generated voice and a simulated desktop. A real app still needs time to respond to the click or keystroke.

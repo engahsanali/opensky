@@ -269,7 +269,12 @@ function createAdapter(
           );
           const snap = snapshotData(data, options?.named);
           return (
-            snap && { ...snap, monitor: data.monitor, partial: data.partial }
+            snap && {
+              ...snap,
+              monitor: data.monitor,
+              partial:
+                snap.controls.length !== data.controls.length || data.partial,
+            }
           );
         }
         if ((await client.request("checkTarget", params, opts)) !== true)

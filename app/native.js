@@ -173,6 +173,7 @@ function windows() {
   }
   return {
     active,
+    windowAt,
     workspace: (screen, ownWindows) =>
       require("./controls/windows-workspace").windowsWorkspace(
         process.platform,

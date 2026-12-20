@@ -500,7 +500,16 @@ app
       const originalFetch = global.fetch;
       const answers = [];
       const sent = [];
+      const probes = [];
       global.fetch = (url, init) => {
+        if (url.endsWith("/v1/models")) {
+          probes.push([url, init.headers.Authorization]);
+          return Promise.resolve(
+            Response.json({
+              data: url.includes(":8000/") ? [{ id: "muse-glimmer-1.5" }] : [],
+            }),
+          );
+        }
         sent.push([init.headers.Authorization, JSON.parse(init.body).model]);
         return new Promise((resolve) =>
           answers.push((choice) =>
@@ -527,6 +536,28 @@ app
         await run(row("Your own server") + ".click()");
         await until(() => setupWindow()?.isVisible(), "setup for a server");
         await until(() => setup('step === "server"'), "the server screen");
+        await type(1, "synthetic-prior");
+        await setup(
+          '[...view.querySelectorAll("button")].find(b=>b.textContent==="Find local servers").click()',
+        );
+        await until(
+          () =>
+            setup(
+              'view.querySelector(".field").value === "http://127.0.0.1:8000/v1"',
+            ),
+          "keyless discovery",
+        );
+        assert.equal(probes.length, 5);
+        assert.ok(
+          probes.every(
+            ([url, key]) => url.startsWith("http://127.0.0.1:") && !key,
+          ),
+        );
+        assert.equal(
+          await setup('view.querySelectorAll(".field")[1].value'),
+          "",
+        );
+        assert.equal((await prefs()).provider, "gemini");
         await type(0, "https://gateway.example.com/v1");
         await type(2, "my-vision-model");
         await type(1, "synthetic-old");

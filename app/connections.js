@@ -1,5 +1,6 @@
 const { serviceName } = require("./ai");
 const { wholeMessage } = require("./chat-stream");
+const { completion, profileFor, localMessage } = require("./local-profile");
 const {
   normalizeBaseUrl,
   chatCompletionsPath,
@@ -90,24 +91,28 @@ async function checkKey(id, model, key, request = fetch) {
 const testPicture =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAAAgCAIAAAAt/+nTAAAAO0lEQVR42u3PMQ0AAAgDMKRMCv5VIAUNHHxNaqA1yav0vCoBAQEBAQEBAQEBAQEBAQEBAQEBAQEBgasFzfqAiJsnL68AAAAASUVORK5CYII=";
 const likelySighted = (id) =>
-  /vl|vision|llava|gemma|pixtral|mini-?cpm|gpt-|claude|gemini|moondream|internvl|glm.*v|llama-?4|qwen3\.5|omni/i.test(
+  /muse[-_]glimmer|vl|vision|llava|gemma|pixtral|mini-?cpm|gpt-|claude|gemini|moondream|internvl|glm.*v|llama-?4|qwen3\.5|omni/i.test(
     id,
   );
 const unlikely = (id) =>
   /embed|whisper|tts|rerank|moderation|dall-e|speech|guard/i.test(id);
 
 const modelId = /^[^\p{Cc}]{1,256}$/u;
+const cloudModel = /(?:^|[-:/.])cloud(?:$|[-:/.])/i;
 
 async function serverRequest(root, path, key, request, data, ms = 8000) {
-  const response = await request(root + path, {
-    ...(data ? { method: "POST", body: JSON.stringify(data) } : {}),
+  const init = {
+    ...(data ? { method: "POST" } : {}),
     headers: {
       ...(key ? { Authorization: "Bearer " + key } : {}),
       ...(data ? { "Content-Type": "application/json" } : {}),
     },
     redirect: "error",
     signal: AbortSignal.timeout(ms),
-  });
+  };
+  const response = data
+    ? await completion(request, root + path, init, data)
+    : await request(root + path, init);
   if (response.status === 401 || response.status === 403)
     throw new Refused(
       "This server needs a key, or didn’t accept the one you entered.",
@@ -116,11 +121,54 @@ async function serverRequest(root, path, key, request, data, ms = 8000) {
     throw Object.assign(Error("The server returned " + response.status), {
       status: response.status,
     });
+  if (data?.stream) {
+    const message = await localMessage(response, init.signal).catch(() => {
+      throw new Unusable();
+    });
+    return { choices: [{ message }] };
+  }
   return response.json().catch(() => {
     throw new Unusable();
   });
 }
+// Discovery is user-initiated. Probe only model lists on fixed loopback
+// ports, never a saved address, credentials, or the user's screen.
+async function discoverServers(request = fetch) {
+  const runtimes = [
+    [11434, "Ollama"],
+    [1234, "LM Studio"],
+    [8080, "llama.cpp"],
+    [8000, "Muse Inference / vLLM"],
+    [30000, "SGLang"],
+  ];
+  const found = await Promise.all(
+    runtimes.map(async ([port, title]) => {
+      const root = `http://127.0.0.1:${port}/v1`;
+      const list = await serverRequest(
+        root,
+        "/models",
+        "",
+        request,
+        null,
+        1200,
+      ).catch(() => null);
+      if (
+        Array.isArray(list?.data) &&
+        list.data.some(
+          (m) =>
+            typeof m?.id === "string" &&
+            modelId.test(m.id.trim()) &&
+            !unlikely(m.id) &&
+            !cloudModel.test(m.id),
+        )
+      )
+        return { root, title };
+    }),
+  );
+  return found.filter(Boolean);
+}
 async function look(root, model, key, request) {
+  const preset = profileFor(model, "fast");
   const ask = (limit) =>
     serverRequest(
       root,
@@ -143,8 +191,10 @@ async function look(root, model, key, request) {
           },
         ],
       },
-      60000,
+      preset ? 300000 : 60000,
     );
+  if (preset)
+    return /red\b[\s\S]*\bblue/i.test(answer(await ask(preset.options)));
   // Newer OpenAI and Azure models refuse this way of limiting a reply.
   let limited = true;
   let reply = await ask({ max_tokens: 300 }).catch((error) => {
@@ -219,16 +269,18 @@ async function inspectServer(address, key, request = fetch, name = "") {
       throw new Refused("No answer from this address.");
     },
   );
+  const local = isLoopback(new URL(root).hostname);
   const listed = (Array.isArray(list?.data) ? list.data : [])
     .map((m) => m?.id)
     .filter((id) => typeof id === "string" && modelId.test(id))
-    .filter((id) => !unlikely(id));
+    .filter((id) => !unlikely(id) && !(local && cloudModel.test(id)));
   const ids = [...new Set(listed)];
   if (!ids.length)
     throw new Refused(
       "This server didn’t list any models. Load one, or type its name.",
     );
-  ids.sort((a, b) => Number(likelySighted(b)) - Number(likelySighted(a)));
+  const priority = (id) => (profileFor(id) ? 2 : Number(likelySighted(id)));
+  ids.sort((a, b) => priority(b) - priority(a));
   // A hosted catalogue can have hundreds. Test a few and leave the rest open.
   const test = ids.slice(0, 4);
   const models = [];
@@ -241,4 +293,10 @@ async function inspectServer(address, key, request = fetch, name = "") {
   );
   return { root, models, open };
 }
-module.exports = { checkKey, inspectServer, Refused, testPicture };
+module.exports = {
+  checkKey,
+  inspectServer,
+  discoverServers,
+  Refused,
+  testPicture,
+};

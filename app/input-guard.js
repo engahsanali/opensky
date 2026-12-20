@@ -124,6 +124,16 @@ function windowsTyping(held) {
 // Windows counts positions across all displays in 65,536 steps. Rounding up
 // lands on the same pixel when Windows rounds down.
 function windowsClick({ x, y }, [left, top, width, height], flag, count) {
+  if (
+    ![x, y, left, top, width, height].every(Number.isSafeInteger) ||
+    width > 65536 ||
+    height > 65536 ||
+    x < left ||
+    y < top ||
+    x >= left + width ||
+    y >= top + height
+  )
+    throw Error("Invalid click target.");
   const step = (value, size) => Math.ceil((value * 65536) / size);
   const flags = [0xc001]; // Move, absolute, all displays.
   for (let i = 0; i < count; i++) flags.push(flag, flag * 2);

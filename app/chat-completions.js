@@ -6,6 +6,8 @@ const { readMessage, IncompleteResponseError } = require("./chat-stream");
 const { instructions } = require("./realtime");
 const { tool, validate, LocalCommands } = require("./commands");
 const { View, desktopTool } = require("./zoom");
+const { captureMetadata } = require("./coordinates");
+const { completion, localMessage, parseReply } = require("./local-profile");
 
 // This check only adds a hint to the displayed answer. Some gateways leave
 // a closing tool tag and an extra brace after the JSON. Never dispatch it.
@@ -137,11 +139,14 @@ class ChatCompletions {
       let box;
       for (let i = 0; i < 20; i++) {
         this.arm();
+        let geometry;
         if (!dialogue) {
           this.status("Looking…");
           const shot = await view.read(() => !turn.signal.aborted, box);
           if (turn.signal.aborted) return;
           const { image: url, hint, prompt: mode } = shot;
+          if (this.localCompletion && !view.region && !view.overview)
+            geometry = captureMetadata(url);
           const content = [
             i
               ? {
@@ -157,13 +162,13 @@ class ChatCompletions {
         this.status("Thinking…");
         const requestSignal = AbortSignal.any([
           turn.signal,
-          AbortSignal.timeout(90000),
+          AbortSignal.timeout(this.localCompletion ? 300000 : 90000),
         ]);
         // Successful tool calls are normal progress. Failures exit this loop.
         this.reasoningContext = { complex: complexRequest(text) };
         this.traceTurn?.()?.mark("model_start");
         const stopRoundtrip = telemetry.timer("provider_roundtrip_ms");
-        const res = await this.request(endpoint, {
+        const init = {
           method: "POST",
           redirect: "error",
           signal: requestSignal,
@@ -172,8 +177,13 @@ class ChatCompletions {
             "Content-Type": "application/json",
             ...this.constructor.headers,
           },
-          body: JSON.stringify(this.payload(messages, dialogue)),
-        }).catch((e) => {
+        };
+        const payload = this.payload(messages, dialogue);
+        const res = await (
+          this.localCompletion
+            ? completion(this.request, endpoint, init, payload)
+            : this.request(endpoint, { ...init, body: JSON.stringify(payload) })
+        ).catch((e) => {
           throw Error(this.failure(e));
         });
         if (!res.ok)
@@ -185,14 +195,16 @@ class ChatCompletions {
             }[res.status] ||
               label + " returned " + res.status + ". Check model availability.",
           );
-        const message = await this.read(
-          res,
-          requestSignal,
-          (partial) => {
-            if (!turn.signal.aborted) this.status(partial);
-          },
-          label,
-        );
+        const message = this.localCompletion
+          ? await localMessage(res, requestSignal)
+          : await this.read(
+              res,
+              requestSignal,
+              (partial) => {
+                if (!turn.signal.aborted) this.status(partial);
+              },
+              label,
+            );
         if (turn.signal.aborted) return;
         stopRoundtrip();
         if (!message) throw Error("No response from " + label + ".");
@@ -227,7 +239,11 @@ class ChatCompletions {
         seen.add(call.id);
         let parsed;
         try {
-          parsed = JSON.parse(call.function.arguments);
+          parsed = this.localCompletion
+            ? parseReply(call.function.arguments, geometry)
+            : JSON.parse(call.function.arguments);
+          if (this.localCompletion)
+            call.function.arguments = JSON.stringify({ steps: parsed.steps });
         } catch {
           throw Error("Invalid tool arguments from " + label + ".");
         }

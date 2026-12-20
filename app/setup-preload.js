@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld("sky", {
         "onDevice",
         "permissions",
         "inspectServer",
+        "discoverServers",
         "getKey",
         "startAtLogin",
         "setup",

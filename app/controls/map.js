@@ -216,6 +216,65 @@ function hit(items, x, y) {
   return matches.length === 1 ? matches[0] : null;
 }
 
+// Only correct small misses of discrete controls. Keep even disabled neighbors
+// in the ambiguity check. Distances are physical pixels, not image pixels.
+function nearControl(items, point) {
+  const nearby = items.filter(
+    ({ role, bounds: [l, t, r, b] }) =>
+      !containers.has(role) &&
+      Math.hypot(
+        Math.max(l - point.x, 0, point.x - r),
+        Math.max(t - point.y, 0, point.y - b),
+      ) <= 3,
+  );
+  if (nearby.length !== 1) return null;
+  const [item] = nearby;
+  const c = item.target.control;
+  if (
+    item.target.at ||
+    item.number != null ||
+    item.sensitive ||
+    !item.name ||
+    c.enabled !== true ||
+    c.visible === false ||
+    c.active === false ||
+    // Don't move a deliberate caret placement inside a text field.
+    (item.role === "edit" &&
+      (c.focusable !== true ||
+        (point.x >= c.x &&
+          point.x < c.x + c.width &&
+          point.y >= c.y &&
+          point.y < c.y + c.height))) ||
+    ![
+      "button",
+      "checkbox",
+      "radio",
+      "switch",
+      "tab",
+      "link",
+      "menuitem",
+      "edit",
+    ].includes(item.role)
+  )
+    return null;
+  const x = Math.floor(c.x + c.width / 2),
+    y = Math.floor(c.y + c.height / 2);
+  if (
+    Math.hypot(x - point.x, y - point.y) > 12 ||
+    items.some(
+      (other) =>
+        other !== item &&
+        !containers.has(other.role) &&
+        x >= other.bounds[0] &&
+        y >= other.bounds[1] &&
+        x < other.bounds[2] &&
+        y < other.bounds[3],
+    )
+  )
+    return null;
+  return { x, y };
+}
+
 function pointTarget(text, language = "auto", limit = 96) {
   if (typeof text !== "string") return;
   const command = text.trim();
@@ -257,6 +316,7 @@ module.exports = {
   focusData,
   hints,
   hit,
+  nearControl,
   pointTarget,
   findLabel,
   cleanName,

@@ -4,6 +4,14 @@
 
 The rest of this page is for Linux, or for running a model of your own with **Ollama**, [MonstarX Studio](https://github.com/saadkamal/monstarx-studio) or **Rapid-MLX**. Those servers run separately from Opensky. Choose one and connect it with **Connect your own server**.
 
+## Find a running server
+
+Under **Settings → Your AI → Switch → Connect your own server**, click **Find local servers**. Opensky checks Ollama (11434), LM Studio (1234), llama.cpp (8080), Muse Inference or vLLM (8000) and SGLang (30000) in parallel. The names are hints based on the port. Pick an address, leave the key blank if the server needs none, then connect. For another port or a trusted remote server such as a Tailscale HTTPS endpoint, enter its OpenAI-compatible base URL ending in `/v1` manually. Discovery never scans the network. Make sure your server does not forward requests to the cloud if you want offline operation.
+
+Use the model ID your server exposes, for example `muse-glimmer-1.5:30b`, `muse-glimmer`, `muse-glimmer:30b`, `qwen3-vl:2b-instruct` or `gemma3:4b`. Opensky requests streaming completions, allows at least 8,192 output tokens and caps the full-screen picture at 1,024 pixels on its longest side for these presets. Zoom still uses the original frame. For Muse, Fast, Balanced and Accurate (the most thorough profile) request low, medium and high reasoning respectively. If the server explicitly rejects the effort field, Opensky retries without that field. A server must support images and native tool calls for desktop actions through this connection. A model name alone proves neither. Hidden thinking is not an answer or an action.
+
+The [Ollama Muse Glimmer 1.5 30B package](https://ollama.com/library/muse-glimmer-1.5) is larger than 8 GB of video memory. The picture limit reduces work but does not shrink the model. Use system memory offload if your runtime supports it, a smaller vision model, or a trusted larger machine. CPU inference can be slow. Speech recognition uses its own GPU or CPU path.
+
 ## Ollama
 
 1. Install [Ollama](https://ollama.com/download), disable its cloud features and start it. Keep the server on this computer.

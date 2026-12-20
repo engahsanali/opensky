@@ -97,7 +97,8 @@ const {
   listensOnOpen,
 } = require("./providers");
 const { setOption } = require("./options");
-const { checkKey, inspectServer } = require("./connections");
+const { checkKey, inspectServer, discoverServers } = require("./connections");
+const { profileFor } = require("./local-profile");
 const { isLoud } = require("./speech");
 const { trouble, unanswered, unsure, kind: problemKind } = require("./trouble");
 const { serviceName, isLive } = require("./ai");
@@ -896,6 +897,7 @@ handle("forgetKey", () => {
   refreshSettings();
   return settings();
 });
+handle("discoverServers", () => discoverServers());
 handle("inspectServer", (address, key, name) =>
   inspectServer(
     address,
@@ -1465,6 +1467,14 @@ const readMedia = (kind, arg) =>
     ? unseen.read(() => takeMedia(kind, arg))
     : takeMedia(kind, arg);
 async function takeMedia(kind, arg) {
+  const service = provider();
+  if (
+    (kind === "frame" || kind === "zoom") &&
+    ["custom", "ollama", "studio"].includes(service)
+  ) {
+    const preset = profileFor(modelSettings(config, providerEnv)[service]);
+    if (preset) arg = { ...arg, maxSide: preset.maxSide };
+  }
   if (driver.gnome && kind === "record") shared();
   if (compositor && kind !== "record") {
     let img = await capture();
@@ -1503,8 +1513,9 @@ async function takeMedia(kind, arg) {
         size,
       );
     }
-    if (Math.max(width, height) > 1440)
-      img = img.resize(width >= height ? { width: 1440 } : { height: 1440 });
+    const limit = arg?.maxSide === 1024 ? 1024 : 1440;
+    if (Math.max(width, height) > limit)
+      img = img.resize(width >= height ? { width: limit } : { height: limit });
     return remember(
       optimizer.encode(
         img.toBitmap(),
@@ -1786,14 +1797,23 @@ async function execute(steps, localOnly, resolveStep, checkCapture) {
   const task = ledger;
   const frame = guard.observation?.frame;
   const onInput = () => turnTrace?.mark("first_input");
-  const onExecuted = (step, outcome) => {
+  const onExecuted = (step, outcome, corrected) => {
     if (token !== epoch) return;
-    const entry = task.record(step, frame, outcome);
+    const entry = task.record(step, frame, outcome, corrected);
     turnTrace?.step();
     return entry;
   };
   const { signal } = guard;
   const desktopAtStart = desktopId();
+  const captureGeometry =
+    process.platform === "win32" && guard.observation?.geometry;
+  const checkDisplay = () => {
+    if (!captureGeometry) return;
+    const display = shared();
+    coordinates.checkDisplay(captureGeometry, display, physicalBounds(display));
+    if (captureGeometry.desktopId !== desktopAtStart)
+      throw Error("Paused · The target changed. Ask again.");
+  };
   const bounds = compositor ? await driver.monitor() : shared().bounds;
   const split = multiple();
   let background = false,
@@ -1817,6 +1837,7 @@ async function execute(steps, localOnly, resolveStep, checkCapture) {
     }
     if (desktopAtStart !== desktopId())
       throw Error("Paused · The target changed. Ask again.");
+    checkDisplay();
     if (reviewed && !ownPointer) last = current;
     checkCapture?.();
     if (token !== epoch) throw Error("Cancelled");
@@ -1934,6 +1955,20 @@ async function execute(steps, localOnly, resolveStep, checkCapture) {
       await stays?.();
       checkCapture?.();
     };
+    const original = s;
+    if (
+      captureGeometry &&
+      !localOnly &&
+      !background &&
+      !resolveStep &&
+      a === "click" &&
+      step.x != null
+    ) {
+      s = await guard.ground(s, request);
+      checkCapture?.();
+      signal.throwIfAborted();
+    }
+    const grounded = s !== original;
     // It arrives while the target is checked, and before any question.
     const shown =
       ownPointer && s.x != null && (a === "move" || pointerInput)
@@ -1944,6 +1979,7 @@ async function execute(steps, localOnly, resolveStep, checkCapture) {
       : await telemetry.measure("guard_ms", () =>
           guard.before(s, check, {
             requireReview: !!resolveStep,
+            grounded: grounded && original,
             background,
             extraVerification: executionProfile(config.profile).verify,
           }),
@@ -1959,6 +1995,7 @@ async function execute(steps, localOnly, resolveStep, checkCapture) {
       hand = {
         ...guard.hands(),
         own,
+        windows: process.platform === "win32",
         window: frontNow(),
         there: a === "open" && alreadyThere(s.text),
         // Whether keys follow. They must not go where the person just clicked.
@@ -1980,6 +2017,16 @@ async function execute(steps, localOnly, resolveStep, checkCapture) {
       const double = a === "double_click" ? 2 : 1;
       // Windows tells that a button went down, not how often.
       starts({ clicks: mac ? double : 1 });
+      checkDisplay();
+      if (!localOnly && hand.windows) {
+        hand.destination = driver.windowAt?.(place);
+        if (
+          (driver.windowAt && !hand.destination) ||
+          (grounded && hand.destination !== before.foreground)
+        )
+          throw Error("Paused · The target changed. Ask again.");
+      }
+      if (!localOnly) guard.assertCurrent(before);
       onInput();
       await telemetry.measure("input_ms", () =>
         driver.click(place, a === "right_click" ? "right" : "left", double),
@@ -1991,8 +2038,9 @@ async function execute(steps, localOnly, resolveStep, checkCapture) {
     const stays = !localOnly && target ? guard.stays() : null;
     const verify = async () => {
       const entry = onExecuted(
-        s,
+        original,
         localOnly || a === "move" ? "completed" : "uncertain",
+        grounded ? s : undefined,
       );
       if (localOnly) return;
       if (token !== epoch) throw Error("Cancelled");
@@ -2002,11 +2050,13 @@ async function execute(steps, localOnly, resolveStep, checkCapture) {
           arrived,
           settle: true,
           target: before.target,
+          grounded: before.grounded,
           hand,
         }),
       );
       if (entry && !guard.unverified && !guard.unverifiedClick)
         entry.outcome = "completed";
+      if (entry) task.verify(entry, guard.evidence);
       if (feedback) result = [result, feedback].filter(Boolean).join(" ");
     };
     if (before.pressed) {

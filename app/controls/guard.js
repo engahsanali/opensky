@@ -1,7 +1,14 @@
 const telemetry = require("../telemetry");
-const { captureMetadata } = require("../coordinates");
+const { captureMetadata, toPhysical, fromPhysical } = require("../coordinates");
 const { setTimeout: wait } = require("node:timers/promises");
-const { controlMap, hints, hit, pointTarget, findLabel } = require("./map");
+const {
+  controlMap,
+  hints,
+  hit,
+  nearControl,
+  pointTarget,
+  findLabel,
+} = require("./map");
 const { cost, needsHand } = require("./cost");
 
 const uncertain =
@@ -137,6 +144,7 @@ const elsewhereNow = (from, to) =>
 const keys = (step) => step.action === "type" || step.action === "press";
 
 class Guard {
+  completeMaps = new WeakSet();
   constructor({
     access,
     bounds,
@@ -195,6 +203,7 @@ class Guard {
     if (!keepAccess) this.access.close();
     this.retry = this.attempt = null;
     this.retryPoint = null;
+    this.retryOriginal = null;
     this.unverified = false;
     this.unverifiedClick = false;
     this.lost = this.unseen = this.strayed = false;
@@ -289,6 +298,12 @@ class Guard {
           ? controlMap(s, bounds, named)
           : [];
       if (at) for (const item of items) item.target.at = at;
+      else if (
+        s?.partial === false &&
+        !s.truncated &&
+        items.length === s.controls?.length
+      )
+        this.completeMaps.add(items);
       return items;
     });
   }
@@ -559,6 +574,39 @@ class Guard {
     signal.throwIfAborted();
     return next;
   }
+  // Use only the foreground map collected for this picture, before showing
+  // the pointer or asking. A correction is always a physical click.
+  async ground(step, request) {
+    const { observation, signal } = this;
+    const m = observation?.geometry;
+    if (
+      step.action !== "click" ||
+      step.x == null ||
+      !m?.windowId ||
+      !observation.foreground ||
+      String(observation.foreground) !== m.windowId ||
+      /\b(?:canvas|drag\w*|draw\w*|paint\w*|sketch\w*|brush|freehand|excalidraw)\b/i.test(
+        request,
+      )
+    )
+      return step;
+    const items = await observation.map;
+    signal.throwIfAborted();
+    if (
+      this.observation !== observation ||
+      this.inFront() !== observation.foreground
+    )
+      stale();
+    if (
+      !this.completeMaps.has(items) ||
+      centerButton(step, hit(items, step.x, step.y))
+    )
+      return step;
+    const point = toPhysical(m, step);
+    const center = nearControl(items, point);
+    if (!center || (point.x === center.x && point.y === center.y)) return step;
+    return { ...step, ...fromPhysical(m, center) };
+  }
   async before(
     step,
     check,
@@ -566,6 +614,7 @@ class Guard {
       requireReview = false,
       extraVerification = false,
       background = false,
+      grounded = false,
     } = {},
   ) {
     const { signal, observation } = this;
@@ -580,11 +629,13 @@ class Guard {
     if (this.strayed && keys(step))
       throw Error("Paused · Waiting for a new screen.");
     const click = step.action.includes("click");
-    let item =
+    const items =
       click && step.x != null && observation
-        ? hit(await (observation.map ??= this.map()), step.x, step.y)
+        ? await (observation.map ??= this.map())
         : null;
+    let item = items && hit(items, step.x, step.y);
     signal.throwIfAborted();
+    if (grounded && (!item || background || !observation?.foreground)) stale();
     if (background) {
       // No global pointer fallback, even if the helper times out. A person
       // may have switched apps since the picture, so bind that same button
@@ -598,7 +649,8 @@ class Guard {
       if (
         this.retryPoint &&
         (repeats(this.attempt, this.retry) ||
-          repeats(signature(step), this.retryPoint))
+          repeats(signature(step), this.retryPoint) ||
+          repeats(signature(grounded || step), this.retryOriginal))
       )
         stale();
       if (repeats(this.attempt, this.retry))
@@ -642,7 +694,13 @@ class Guard {
     // A saved sequence can outlive the connection for which someone
     // reduced model prompts. Always review its sensitive steps.
     const app = review && !background ? this.front() : null;
-    const kind = review ? cost(step, { item, app }) : null;
+    // Resolving an unknown point must never remove a question or allow
+    // voice approval where the original position required a hand.
+    const unknown = grounded && !hit(items, grounded.x, grounded.y);
+    const kind = review
+      ? (cost(step, { item, app }) ??
+        (unknown ? cost(grounded, { app }) : null))
+      : null;
     // Clicking Allow, or pressing its shortcut, is the person's doing too, but
     // it changes nothing else.
     let allowed;
@@ -658,7 +716,7 @@ class Guard {
         kind,
         app,
         words,
-        hand: needsHand(step, kind, item),
+        hand: !!unknown || needsHand(step, kind, item),
       };
       const answer = await this.approve(proposal);
       if (!answer) throw Error("Action cancelled");
@@ -680,9 +738,10 @@ class Guard {
     // This also protects unlabelled controls and apps with no accessibility API.
     // The bar and the question can still be in the first picture after it closed,
     // so look again for a moment. A change that stays still stops the step.
-    const centered = centerButton(step, item);
+    const centered = !grounded && centerButton(step, item);
     const original = item;
     const semantic =
+      !grounded &&
       !!item &&
       !item.sensitive &&
       !!item.name &&
@@ -752,6 +811,7 @@ class Guard {
       frame,
       foreground,
       semantic,
+      grounded,
       hands: click ? this.hands() : null,
     };
     if (!item) {
@@ -870,7 +930,12 @@ class Guard {
     if (same === "late") {
       // Pixels alone can't confirm a control after a redraw or tell whether
       // a toggle changed while the person was considering the click.
-      if (before.verify || typeof target.control.state === "boolean") stale();
+      if (
+        before.grounded ||
+        before.verify ||
+        typeof target.control.state === "boolean"
+      )
+        stale();
       // The helper on Windows was too slow to say, which happens on a slow
       // computer. Then the picture decides, as it does for a control without a
       // name, and the button's window must still be the one with the keyboard.
@@ -935,8 +1000,9 @@ class Guard {
   async after(
     step,
     more,
-    { arrived = false, settle = false, hand, target } = {},
+    { arrived = false, settle = false, hand, target, grounded } = {},
   ) {
+    this.evidence = null;
     if (!mutates(step)) return "";
     this.newest = null;
     // Any other input can send the words or open another conversation.
@@ -960,11 +1026,17 @@ class Guard {
       Number.isFinite(step.y);
     const unchanged = (frame) =>
       frame === earlier || (local && this.patchMatches(earlier, frame, step));
-    let frame = await next();
+    // These clicks always enter the settling loop. Read the first pair in
+    // parallel just like later pairs; never use it as the final focus check.
+    const paired = settle && local && arrived && hand?.windows;
+    let [frame, at] = paired
+      ? await Promise.all([next(), this.focused()])
+      : [await next(), null];
     let same = unchanged(frame);
     if (same) {
       await this.delay(120);
-      frame = await next();
+      if (paired) [frame, at] = await Promise.all([next(), this.focused()]);
+      else frame = await next();
       same = unchanged(frame);
     }
     // A click can fade something in, such as the ring around a text box. An app
@@ -985,8 +1057,7 @@ class Guard {
     const looking =
       !more && (step.action === "press" || step.action.includes("click"));
     const turned = () => !this.patchMatches(earlier, frame, { action: "wait" });
-    let at = null,
-      waiting = false;
+    let waiting = false;
     if (
       settle &&
       (looking || (local ? arrived || !same : opening || (!same && compared)))
@@ -1014,7 +1085,7 @@ class Guard {
             ? [5, 1000]
             : [4, 800];
       const until = performance.now() + limit;
-      at = await this.focused();
+      if (!paired) at = await this.focused();
       let quiet = 0,
         moved = looking && turned();
       for (let i = 0; i < rounds; i++) {
@@ -1061,7 +1132,33 @@ class Guard {
       signal.throwIfAborted();
       unconfirmed = matches !== true;
     }
-    const sent = same && local && arrived && expected == null;
+    // Windows already sampled focus during settling. Pointer arrival alone
+    // is not proof that the intended control received the click.
+    const windowsClick = local && arrived && (hand?.windows || !!hand?.window);
+    const edit =
+      windowsClick &&
+      step.action === "click" &&
+      target?.control.role === "edit";
+    const focused =
+      edit &&
+      at?.window === target.window &&
+      still(at.field, place(target.control, this.bounds()));
+    // A deliberate click can switch windows. Check the one under the pointer
+    // before input, not the window that happened to have the keyboard then.
+    const destination = hand?.destination ?? (target ? hand?.window : null);
+    const active = windowsClick && this.inFront();
+    const wrongFocus =
+      windowsClick &&
+      (!hand.window ||
+        !active ||
+        (destination != null && active !== destination) ||
+        (edit && !focused));
+    const sent =
+      same &&
+      local &&
+      arrived &&
+      expected == null &&
+      (!windowsClick || focused);
     // What follows would go to the wrong place if the old window still has the
     // keys after opening an app, or another box after typing. Look again first.
     // So would they after the person clicked something meanwhile.
@@ -1078,11 +1175,21 @@ class Guard {
         waiting ||
         (step.action === "type" && elsewhereNow(this.aimed, at)));
     this.lost = lost;
-    this.unseen = (same && !sent) || unconfirmed;
+    this.unseen = (same && !sent) || unconfirmed || wrongFocus;
     this.unverified = this.unseen || lost;
     this.unverifiedClick = this.unverified && local;
-    this.retry = same || unconfirmed ? this.attempt : null;
-    this.retryPoint = unconfirmed ? signature(step) : null;
+    this.retry = same || unconfirmed || wrongFocus ? this.attempt : null;
+    this.retryPoint =
+      unconfirmed || wrongFocus || (windowsClick && this.unseen)
+        ? signature(step)
+        : null;
+    this.retryOriginal =
+      this.retryPoint && grounded ? signature(grounded) : null;
+    if (wrongFocus || lost) this.evidence = "focus-lost";
+    else if (unconfirmed) this.evidence = "state-unconfirmed";
+    else if (focused) this.evidence = "field-focused";
+    else if (same) this.evidence = "no-change";
+    else this.evidence = expected != null ? "state-confirmed" : "visual-change";
     this.cached = { frame, hands, at: captured };
     // Another complete call can arrive in this same model response.
     // Keep its baseline, but never reuse the previous control identities.
@@ -1097,13 +1204,15 @@ class Guard {
     // What was seen before this input no longer counts.
     this.sights.clear();
     if (at) this.sights.set(frame, Promise.resolve(at));
-    if (lost && (clicked || !same))
-      return elsewhere + " Remaining actions were skipped.";
+    if (wrongFocus || (lost && (clicked || !same || focused)))
+      return elsewhere + (more ? " Remaining actions were skipped." : "");
     if (unconfirmed)
       return (
         "The app did not confirm the expected change. Do not repeat the click or assume it worked." +
         (more ? " Remaining actions were skipped." : "")
       );
+    if (focused)
+      return "The field has keyboard focus. Inspect the new image before continuing.";
     if (sent) return uncertainClick;
     return this.unverified
       ? (local ? uncertainClick : uncertain) +

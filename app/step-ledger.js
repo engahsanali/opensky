@@ -25,7 +25,7 @@ function identity(step) {
 class StepLedger {
   entries = [];
   count = 0;
-  record(step, frame, outcome = "completed") {
+  record(step, frame, outcome = "completed", corrected) {
     const { action, x, y, dy, ref } = step;
     const summary = JSON.stringify({
       action,
@@ -33,6 +33,7 @@ class StepLedger {
       y,
       dy,
       ref: typeof ref === "number" ? ref : undefined,
+      ...(corrected && { corrected: [corrected.x, corrected.y] }),
     });
     const entry = {
       index: ++this.count,
@@ -45,6 +46,19 @@ class StepLedger {
     this.entries.push(entry);
     if (this.entries.length > 48) this.entries.shift();
     return entry;
+  }
+  verify(entry, evidence) {
+    if (
+      [
+        "focus-lost",
+        "state-unconfirmed",
+        "state-confirmed",
+        "field-focused",
+        "no-change",
+        "visual-change",
+      ].includes(evidence)
+    )
+      entry.evidence = evidence;
   }
   remaining(steps) {
     const prior = this.checkpoint;
@@ -62,7 +76,15 @@ class StepLedger {
     return [
       "Continue the original task: " + task,
       "Inspect the current screen first. Never repeat completed actions. Verify uncertain actions before continuing.",
-      ...this.entries.map((e) => e.index + ". " + e.summary + " " + e.outcome),
+      ...this.entries.map(
+        (e) =>
+          e.index +
+          ". " +
+          e.summary +
+          " " +
+          e.outcome +
+          (e.evidence ? " (" + e.evidence + ")" : ""),
+      ),
       correction && "User correction (takes precedence): " + correction,
     ]
       .filter(Boolean)

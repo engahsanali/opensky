@@ -326,7 +326,7 @@ function releaseDisplay() {
   display?.getTracks().forEach((t) => t.stop());
   display = null;
   video.srcObject = null;
-  prefetched = null;
+  clearFrames();
   frameCanvas.width = 0;
   opening = null;
 }
@@ -526,7 +526,10 @@ function capture() {
     }
     display = s;
     s.getVideoTracks()[0].onended = () => {
-      if (s === display) sky.send("stop");
+      if (s === display) {
+        clearFrames();
+        sky.send("stop");
+      }
     };
     video.srcObject = s;
     await video.play();
@@ -537,7 +540,12 @@ function capture() {
   });
   return opening;
 }
-let prefetched;
+let frameEncoder;
+let frameVersion = 0;
+function clearFrames() {
+  frameVersion++;
+  frameEncoder?.clear();
+}
 const frameCanvas = document.createElement("canvas");
 async function media(kind, arg, fresh = false) {
   if (fresh) {
@@ -551,7 +559,9 @@ async function media(kind, arg, fresh = false) {
       if (current === displayVersion) releaseDisplay();
     }
   }
+  const request = frameVersion;
   await capture();
+  if (request !== frameVersion) throw Error("Cancelled");
   if (kind === "record") {
     const parts = [];
     const blob = await new Promise((resolve, reject) => {
@@ -568,6 +578,8 @@ async function media(kind, arg, fresh = false) {
     return blob.arrayBuffer();
   }
   const { videoWidth: w, videoHeight: h } = video;
+  if (!w || !h || video.readyState < 2 || display.active === false)
+    throw Error("Opensky couldn’t see the screen.");
   if (kind === "zoom") return detailSample(frameCanvas, video, arg);
   if (kind !== "crop")
     return drawScreen(
@@ -575,7 +587,8 @@ async function media(kind, arg, fresh = false) {
       video,
       { x: 0, y: 0, width: w, height: h },
       false,
-      (canvas) => encodeFrame(canvas, arg),
+      (canvas) => (frameEncoder ??= createFrameEncoder()).encode(canvas, arg),
+      arg?.maxSide,
     );
   const c = document.createElement("canvas");
   const r = arg;
@@ -593,34 +606,6 @@ async function media(kind, arg, fresh = false) {
     c.height,
   );
   return { image: c.toDataURL() };
-}
-function encodeFrame(c, arg) {
-  const { width, height } = c;
-  const start = performance.now();
-  // Only reuse JPEG encoding after comparing every scaled pixel.
-  let pixels;
-  if (arg?.prefetch || arg?.validate) {
-    pixels = new Uint32Array(
-      c.getContext("2d").getImageData(0, 0, width, height).data.buffer,
-    );
-    const old = prefetched;
-    prefetched = null;
-    if (
-      old &&
-      arg.validate === old.id &&
-      old.width === width &&
-      old.pixels.length === pixels.length
-    ) {
-      let i = 0;
-      while (i < pixels.length && pixels[i] === old.pixels[i]) i++;
-      if (i === pixels.length)
-        return { image: old.image, encodeMs: performance.now() - start };
-    }
-  }
-  const image = c.toDataURL("image/jpeg", 0.78);
-  if (pixels && arg.prefetch)
-    prefetched = { id: arg.prefetch, width, pixels, image };
-  return { image, encodeMs: performance.now() - start };
 }
 function record(seconds) {
   const started = performance.now();
@@ -746,7 +731,7 @@ sky.on("ui", async (name, data) => {
       releaseDisplay();
       break;
     case "cancel":
-      prefetched = null;
+      clearFrames();
       if (recorder?.state === "recording") recorder.stop();
       break;
     case "media":

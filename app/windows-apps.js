@@ -43,6 +43,9 @@ const apps = {
     paths: ["Microsoft/Edge/Application/msedge.exe"],
   },
   word: { label: "Word", paths: office("WINWORD.EXE") },
+  powerpoint: { label: "PowerPoint", paths: office("POWERPNT.EXE") },
+  firefox: { label: "Mozilla Firefox", paths: ["Mozilla Firefox/firefox.exe"] },
+  "task manager": { label: "Task Manager", system: "System32/Taskmgr.exe" },
   excel: { label: "Excel", paths: office("EXCEL.EXE") },
   vscode: {
     label: "VS Code",

@@ -127,7 +127,13 @@ function wholeMessage(result) {
   return message;
 }
 
-async function readMessage(response, signal, onText, label = "the model") {
+async function readMessage(
+  response,
+  signal,
+  onText,
+  label = "the model",
+  cleanArguments,
+) {
   const type = response.headers?.get?.("content-type") ?? "";
   if (!/^\s*text\/event-stream\s*(?:;|$)/i.test(type)) {
     signal?.throwIfAborted();
@@ -203,6 +209,8 @@ async function readMessage(response, signal, onText, label = "the model") {
     // arguments. Only an explicit, matching finish reason commits the choice.
     if (choice.finish_reason == null) continue;
     if (call) {
+      if (cleanArguments)
+        call.function.arguments = cleanArguments(call.function.arguments);
       if (
         choice.finish_reason !== "tool_calls" ||
         !call.id.trim() ||

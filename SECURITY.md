@@ -45,6 +45,8 @@ Opensky can click and type in apps with your desktop permissions. A model can mi
 
 ### Custom gateways
 
+**Find local servers** requests `/v1/models` only on `127.0.0.1` ports 11434, 1234, 8080, 8000 and 30000. It sends no key, picture or prompt and rejects redirects. Picking a result clears the typed key and fills the address; connecting is a separate step. Automatic loopback listings skip cloud-labelled models. A local address is not proof of offline inference: a server can forward requests elsewhere. Check its configuration before connecting. The vision test uses a synthetic picture, not your desktop.
+
 Only connect to a server you trust to see your screen and suggest desktop actions. Use HTTPS for remote servers. HTTP works on `localhost`, `127.0.0.1` and `[::1]`. Since 0.9.0, HTTP also works for private network addresses (10.x, 172.16–31.x, 192.168.x, `.local` and IPv6 local addresses). Opensky warns you first, because others on a shared network could read your screenshots and key.
 
 **When you connect a server in setup**, Opensky asks it for its model list, then sends up to four models a tiny picture with two colors to find out which ones can see. It doesn’t send your screen until you ask for something.

@@ -44,6 +44,18 @@ function valid(m) {
   if (!m || m.generation !== generation)
     throw Error("Display changed. Observe the screen again.");
 }
+function checkDisplay(m, display, area) {
+  valid(m);
+  if (
+    m.monitorId !== display.id ||
+    m.dpiScale !== display.scaleFactor ||
+    m.physicalOriginX !== area.x ||
+    m.physicalOriginY !== area.y ||
+    m.physicalWidth !== area.width ||
+    m.physicalHeight !== area.height
+  )
+    throw Error("Display changed. Observe the screen again.");
+}
 function toPhysical(m, p, space = "normalized") {
   valid(m);
   if (
@@ -120,6 +132,7 @@ function physicalPoint(p) {
 }
 module.exports = {
   metadata,
+  checkDisplay,
   toPhysical,
   fromPhysical,
   remember,

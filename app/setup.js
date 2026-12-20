@@ -902,7 +902,46 @@ const screens = {
       step();
       if (!nameable) next.textContent = tr("Try again");
     }
-    address.oninput = read;
+    function select(root) {
+      key.value = "";
+      address.value = root;
+      read();
+    }
+    async function findServers() {
+      read();
+      const run = attempt;
+      tag.replaceChildren(h("i.st.go"), tr("Testing"));
+      const servers = await sky.invoke("discoverServers").catch(() => []);
+      if (mine !== token || run !== attempt) return;
+      tag.replaceChildren();
+      if (!servers.length) {
+        below.replaceChildren(
+          h(
+            ".from",
+            { role: "alert" },
+            tr("No local servers found. Start one or enter its address."),
+          ),
+        );
+        return;
+      }
+      select(servers[0].root);
+      below.replaceChildren(
+        choices(
+          tr("Server address"),
+          servers.map(({ root, title }) => ({
+            value: root,
+            title,
+            detail: root,
+          })),
+          address.value,
+          select,
+        ),
+      );
+    }
+    address.oninput = () => {
+      key.value = "";
+      read();
+    };
     key.oninput = forget;
     named.oninput = () => {
       attempt++;
@@ -931,7 +970,7 @@ const screens = {
         note,
         below,
       ),
-      foot(next),
+      foot(link(tr("Find local servers"), findServers), next),
     );
     if (prefs.customBaseUrl) address.value = prefs.customBaseUrl;
     read();

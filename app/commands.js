@@ -37,6 +37,9 @@ const aliases = {
   "microsoft edge": "edge",
   "microsoft word": "word",
   "microsoft excel": "excel",
+  "microsoft powerpoint": "powerpoint",
+  "mozilla firefox": "firefox",
+  "windows task manager": "task manager",
   "microsoft teams": "teams",
   "visual studio code": "vscode",
   "vs code": "vscode",
@@ -150,6 +153,24 @@ const chineseCommands = (language = "auto") =>
   ["auto", "zh", "zh-Hans", "zh-Hant"].includes(language);
 const arrows = { 左: "left", 右: "right", 上: "up", 下: "down" };
 
+const windowsKeys = {
+  "show desktop": "meta+d",
+  "show the desktop": "meta+d",
+  "open task view": "meta+tab",
+  "show task view": "meta+tab",
+  "maximize window": "meta+up",
+  "maximize this window": "meta+up",
+  "maximize the window": "meta+up",
+  "snap window left": "meta+left",
+  "snap window right": "meta+right",
+  "show browser downloads": "primary+j",
+  "show browser history": "primary+h",
+  "first tab": "primary+1",
+  "switch to the first tab": "primary+1",
+  "go to the first tab": "primary+1",
+};
+const windowsNavigation = new Set(Object.values(windowsKeys));
+
 function local(input, language, platform = process.platform) {
   const typed = /^type ([\s\S]+)$/i.exec(input.trimStart());
   if (typed && typed[1].trim()) return { action: "type", text: typed[1] };
@@ -166,6 +187,8 @@ function local(input, language, platform = process.platform) {
     if (arrow) return { action: "press", text: arrows[arrow[1]] };
   }
   const text = spoken(input);
+  if (platform === "win32" && Object.hasOwn(windowsKeys, text))
+    return { action: "press", text: windowsKeys[text] };
   // "Open up Safari", "open the calculator app" and "open my pictures folder".
   const open =
     /^open (?:up )?(?:(?:my|the) )?([a-z ]+?)(?: (app|folder))?$/.exec(text);
@@ -220,9 +243,10 @@ function navigation(step) {
     step?.action === "scroll" ||
     step?.action === "open" ||
     (step?.action === "press" &&
-      /^(?:primary\+[0-9tfl=-]|ctrl\+(?:shift\+)?tab|pageup|pagedown|left|right|up|down)$/.test(
-        step.text,
-      ))
+      ((process.platform === "win32" && windowsNavigation.has(step.text)) ||
+        /^(?:primary\+[0-9tfl=-]|ctrl\+(?:shift\+)?tab|pageup|pagedown|left|right|up|down)$/.test(
+          step.text,
+        )))
   );
 }
 

@@ -611,6 +611,9 @@ const korean = {
   "Keep it on {computer}": "{computer}에서만 사용",
   "Use an API key": "API 키 사용",
   "Connect your own server": "내 서버 연결",
+  "Find local servers": "로컬 서버 찾기",
+  "No local servers found. Start one or enter its address.":
+    "로컬 서버를 찾지 못했습니다. 서버를 시작하거나 주소를 입력하세요.",
   "On your network or online, if it’s OpenAI compatible.":
     "OpenAI 호환 서버라면 내부 네트워크와 온라인 모두 가능합니다.",
   "Keep {service}": "{service} 유지",
@@ -1370,6 +1373,9 @@ const simplifiedChinese = {
   "Keep it on {computer}": "保留在{computer}上",
   "Use an API key": "使用 API 密钥",
   "Connect your own server": "连接你自己的服务器",
+  "Find local servers": "查找本地服务器",
+  "No local servers found. Start one or enter its address.":
+    "未找到本地服务器。请启动服务器或输入地址。",
   "On your network or online, if it’s OpenAI compatible.":
     "只要兼容 OpenAI，本地网络或在线均可。",
   "Keep {service}": "继续使用 {service}",
@@ -2181,6 +2187,9 @@ const traditionalChinese = {
   "Keep it on {computer}": "保留在{computer}上",
   "Use an API key": "使用 API 金鑰",
   "Connect your own server": "連接你自己的伺服器",
+  "Find local servers": "尋找本機伺服器",
+  "No local servers found. Start one or enter its address.":
+    "找不到本機伺服器。請啟動伺服器或輸入位址。",
   "On your network or online, if it’s OpenAI compatible.":
     "只要相容 OpenAI，區域網路或線上皆可。",
   "Keep {service}": "繼續使用 {service}",

@@ -1,7 +1,12 @@
 const ChatCompletions = require("./chat-completions");
 const { complete } = require("./complete");
 const { ready, useWhisper } = require("./local-services");
-const { normalizeBaseUrl, chatCompletionsPath } = require("./gateway-url");
+const {
+  normalizeBaseUrl,
+  chatCompletionsPath,
+  isLoopback,
+} = require("./gateway-url");
+const { profileFor } = require("./local-profile");
 const { validModel, hasCapability } = require("./providers");
 
 const base = "https://ai-gateway.vercel.sh/v1";
@@ -52,6 +57,13 @@ class CustomGateway extends WhisperGateway {
     super(key, options, request);
     const root = normalizeBaseUrl(options.baseUrl);
     this.endpoint = root + chatCompletionsPath(root);
+    const preset = profileFor(this.model, this.profile);
+    // A keyed, unrecognized loopback gateway may be a proxy for a hosted
+    // model. Keep its provider protocol and live draft previews intact.
+    if (preset || (!key && isLoopback(new URL(root).hostname))) {
+      this.localCompletion = true;
+      this.options = () => preset?.options ?? { stream: true };
+    }
   }
 }
 
