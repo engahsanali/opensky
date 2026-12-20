@@ -109,6 +109,44 @@ test("Windows compares the entire control before acknowledging a press", async (
   }
 });
 
+test("Windows can search past 96 controls and reports when the walk stopped early", async () => {
+  const more = Array.from({ length: 97 }, (_, i) => ({
+    ...control,
+    id: i.toString(16).padStart(64, "0"),
+    name: "Item " + i,
+  }));
+  for (const truncated of [false, true]) {
+    const child = bridge();
+    const result = child.adapter.snapshot({ named: true });
+    assert.deepEqual(JSON.parse(child.lines[0]), {
+      self: process.pid,
+      named: true,
+    });
+    child.send({ window, controls: more, truncated });
+    child.close();
+    const view = await result;
+    assert.equal(view.controls.length, 97);
+    assert.equal(!!view.truncated, truncated);
+  }
+});
+
+test("a background Windows button is looked up on the same display for each operation", async () => {
+  const at = { x: -800, y: 400 };
+  for (const method of ["snapshot", "matches", "press"]) {
+    const child = bridge();
+    const result = child.adapter[method]({ ...target, at });
+    assert.deepEqual(JSON.parse(child.lines[0]).at, at);
+    child.send(
+      method === "snapshot"
+        ? snapshot
+        : { ...snapshot, window: "f".repeat(64) },
+    );
+    child.close();
+    assert.deepEqual(await result, method === "snapshot" ? snapshot : false);
+    assert.equal(child.lines.length, 1);
+  }
+});
+
 test("Windows rejects stale, missing and ambiguous hits before invoking", async () => {
   for (const response of [
     { ...snapshot, window: "f".repeat(64) },
@@ -130,6 +168,28 @@ test("Windows rejects stale, missing and ambiguous hits before invoking", async 
     child.close();
     assert.equal(await result, false);
     assert.equal(child.lines.length, 1);
+  }
+});
+
+test("Windows reads control state locally and rejects a missing or different answer", async () => {
+  const box = { ...control, role: "checkbox", state: false };
+  const child = bridge();
+  const snapshot = child.adapter.snapshot();
+  child.send({ window, controls: [{ ...box, value: "private" }] });
+  child.close();
+  assert.deepEqual((await snapshot).controls, [box]);
+  for (const state of [false, true, null, "true"]) {
+    const probe = bridge();
+    const same = probe.adapter.matches({
+      window,
+      control: { ...box, state: true },
+    });
+    probe.send({ window, controls: [{ ...box, state }] });
+    probe.close();
+    assert.equal(await same, state === true);
+    assert.equal(probe.lines.length, 1);
+    assert(!probe.lines[0].includes(box.name));
+    assert(!probe.lines[0].includes("state"));
   }
 });
 
@@ -276,8 +336,8 @@ test(
     const { file, args, options } = child.command;
     const line = child.lines[0];
     const source = args.at(-1);
-    const firstDesktopCall = "$view = [ActiveWindow]::new($request.self)";
-    assert.ok(source.includes(firstDesktopCall));
+    const foreground = "$view = [ActiveWindow]::new($request.self)";
+    assert.ok(source.includes(foreground));
     const probe = source
       .replace(
         "$wpf =",
@@ -295,11 +355,13 @@ test(
         "$line = [Console]::ReadLine()",
         "[Console]::Error.WriteLine('reading input')\n$line = [Console]::ReadLine()",
       )
-      .replace(
-        firstDesktopCall,
+      // Both the persistent reader and the one-shot request use this call.
+      .replaceAll(
+        foreground,
         `$writer.WriteLine([ActiveWindow].Name + ':' + $request.self)
 exit 0`,
       );
+    assert.ok(!probe.includes(foreground));
     const result = spawnSync(file, [...args.slice(0, -1), probe], {
       ...options,
       stdio: "pipe",
@@ -421,6 +483,79 @@ async function ready(desk) {
   await turn();
   return desk;
 }
+
+test("a Windows state check uses the ready helper without starting PowerShell again", async () => {
+  const { adapter: reader, children } = await ready(keys());
+  const [child] = children;
+  const cold = bridge({ reader });
+  const box = { ...control, role: "checkbox", state: false };
+  const probe = (signal) =>
+    cold.adapter.matches({ window, control: box, signal });
+  const answer = (view, id = child.asked.at(-1).id) =>
+    child.stdout.write(JSON.stringify({ id, view }) + "\r\n");
+
+  try {
+    const check = probe();
+    await turn();
+    assert.equal(cold.command, undefined);
+    assert.deepEqual(child.asked.at(-1), {
+      self: process.pid,
+      window,
+      x: -229,
+      y: 68,
+      follow: true,
+      id: 2,
+    });
+    const view = { window, controls: [box] };
+    answer(view);
+    assert.equal(await check, true);
+    for (const changed of [
+      { ...view, window: "d".repeat(64) },
+      { ...view, controls: [{ ...box, state: true }] },
+      { ...view, controls: [{ ...box, name: "Another" }] },
+      { ...view, controls: [box, box] },
+      null,
+    ]) {
+      const result = probe();
+      answer(changed);
+      assert.equal(await result, false);
+    }
+
+    const stop = new AbortController();
+    const cancelled = probe(stop.signal);
+    const old = child.asked.at(-1).id;
+    stop.abort();
+    assert.equal(await cancelled, false);
+    const next = probe();
+    const at = reader.focus();
+    answer(view, old);
+    child.answer(focus);
+    answer(null, old + 1);
+    assert.equal(await next, false);
+    assert.deepEqual(await at, focus);
+    assert.equal(children.length, 1);
+    assert.equal(cold.command, undefined);
+  } finally {
+    reader.dispose();
+  }
+});
+
+test("a Windows press and a background check stay off the read-only helper", async () => {
+  const { adapter: reader, children } = await ready(keys());
+  try {
+    for (const method of ["press", "matches"]) {
+      const one = bridge({ reader });
+      const at = method === "matches" ? { x: 20, y: 40 } : undefined;
+      const result = one.adapter[method]({ ...target, at });
+      assert.equal(JSON.parse(one.lines[0]).press, method === "press");
+      one.close(1);
+      assert.equal(await result, false);
+    }
+    assert.equal(children[0].asked.length, 1);
+  } finally {
+    reader.dispose();
+  }
+});
 
 test("Windows treats an odd answer about the keys as unknown", async () => {
   const { adapter, children } = await ready(keys());
@@ -546,4 +681,62 @@ test("Windows stops starting a helper that never answers", async () => {
   }
   assert.equal(children.length, 3);
   adapter.dispose();
+});
+
+test("Windows reuses its named search helper but reads a fresh window for every workflow check", async () => {
+  const { adapter: names, children } = keys();
+  const child = bridge({ names });
+  const many = Array.from({ length: 110 }, (_, i) => ({
+    ...control,
+    id: i.toString(16).padStart(64, "0"),
+    name: "Control " + i,
+  }));
+  const result = child.adapter.snapshot({ named: true });
+  await turn();
+  assert.equal(children.length, 1);
+  const reader = children[0];
+  assert.deepEqual(reader.asked, [
+    { self: process.pid, named: true, follow: true, id: 1 },
+  ]);
+  const line =
+    JSON.stringify({ id: 1, view: { window, controls: many } }) + "\n";
+  reader.stdout.write(line.slice(0, 5000));
+  reader.stdout.write(line.slice(5000));
+  assert.equal((await result).controls.length, 110);
+  const again = child.adapter.snapshot({ named: true });
+  await turn();
+  assert.equal(children.length, 1);
+  assert.equal(reader.asked.length, 2);
+  assert.equal(reader.asked[1].id, 2);
+  assert.equal(child.lines.length, 0);
+  reader.stdout.write(
+    JSON.stringify({
+      id: 2,
+      view: { window, controls: [control], truncated: true },
+    }) + "\n",
+  );
+  assert.equal((await again).truncated, true);
+  child.adapter.close();
+  assert(reader.killed);
+});
+
+test("Windows cancels a named walk without replaying it or accepting a late result", async () => {
+  const { adapter: names, children } = keys();
+  const child = bridge({ names });
+  const stop = new AbortController();
+  const pending = child.adapter.snapshot({ named: true, signal: stop.signal });
+  await turn();
+  stop.abort();
+  assert.equal(await pending, null);
+  assert.equal(children.length, 1);
+  assert(children[0].killed);
+  const next = child.adapter.snapshot({ named: true });
+  await turn();
+  children[0].stdout.write(JSON.stringify({ id: 1, view: snapshot }) + "\n");
+  children[1].stdout.write(
+    JSON.stringify({ id: 2, view: { window, controls: [] } }) + "\n",
+  );
+  assert.deepEqual(await next, { window, controls: [] });
+  assert.equal(child.lines.length, 0);
+  child.adapter.close();
 });

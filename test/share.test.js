@@ -25,7 +25,7 @@ require.cache[koffi] = {
   exports: { load: () => user32 },
 };
 const { primaryScreen } = require("../app/native");
-const { createShare, primarySource } = require("../app/share");
+const { createShare, primarySource, WorkScreen } = require("../app/share");
 
 const source = (id, display_id = "") => ({ id, display_id, name: id });
 const later = () => {
@@ -103,6 +103,52 @@ test("Opensky shares nothing when it can't tell which screen is the main one", (
     primarySource(twice, 42, () => 1),
     null,
   );
+});
+
+test("the person chooses a screen for this run, never the pointer or source order", () => {
+  const main = { id: 5, bounds: { x: 0, y: 0, width: 1000, height: 700 } };
+  const editor = { id: 8, bounds: { ...main.bounds, x: -1000 } };
+  let displays = [editor, main];
+  const screen = {
+    getAllDisplays: () => displays,
+    getPrimaryDisplay: () => main,
+  };
+  const work = new WorkScreen(screen);
+  const sources = [source("screen:0:0", "5"), source("screen:1:0", "8")];
+  assert.equal(work.display(), main);
+  assert.equal(work.source(sources), sources[0]);
+  assert.deepEqual(
+    work.options().map((d) => d.id),
+    [5, 8],
+  );
+  for (const id of ["8", {}, 1234, NaN]) assert.throws(() => work.choose(id));
+  work.choose(8);
+  displays.reverse();
+  assert.equal(work.display(), editor);
+  assert.equal(work.source(sources), sources[1]);
+  for (const other of [
+    [sources[0]],
+    [sources[1], sources[1]],
+    [source("screen:0:0")],
+  ])
+    assert.equal(work.source(other), null);
+  displays = [main];
+  work.removed(editor.id);
+  assert.throws(() => work.display(), /screen/i);
+  assert.throws(() => work.source(sources), /screen/i);
+  assert.equal(work.options().length, 1);
+  displays.push({ ...editor, label: "A different screen" });
+  assert.throws(() => work.display(), /screen/i);
+  assert.ok(!work.options().some((d) => d.selected));
+  displays.pop();
+  work.choose(5);
+  assert.equal(work.display(), main);
+  assert.equal(work.options().length, 0);
+  assert.equal(new WorkScreen(screen).display(), main);
+});
+
+test("a lone mismatched source is never the chosen display", () => {
+  assert.equal(primarySource([source("screen:1:0", "7")], 42), null);
 });
 
 test("speaking while the share opens doesn't cancel it, but Stop does", async () => {

@@ -5,8 +5,8 @@ const { cleanName, focusData, roles, containers } = require("./map");
 
 // Windows PowerShell ships with the .NET Framework UI Automation client. Keep
 // it out of Electron's UI thread: a single provider call can block indefinitely.
-// This entire command is constant. Only a PID, window token, point and (after
-// verifying the response) a fixed acknowledgement ever travel over stdin.
+// This entire command is constant. Requests carry only a PID, operation flags,
+// window token, point and (after verification) a fixed acknowledgement.
 const script = String.raw`
 $ErrorActionPreference = 'Stop'
 $writer = [IO.StreamWriter]::new([Console]::OpenStandardOutput(), [Text.UTF8Encoding]::new($false))
@@ -22,6 +22,7 @@ $references = foreach ($lib in 'WindowsBase', 'UIAutomationTypes', 'UIAutomation
 Import-Module -Name ([IO.Path]::Combine($PSHOME, 'Modules', 'Microsoft.PowerShell.Utility', 'Microsoft.PowerShell.Utility.psd1'))
 Add-Type -ReferencedAssemblies $references -TypeDefinition @'
 ${require("node:fs").readFileSync(require("node:path").join(__dirname, "windows-uia.cs"), "utf8").trimEnd()}
+
 '@
 $line = [Console]::ReadLine()
 if ($null -eq $line) { exit 0 }
@@ -30,21 +31,44 @@ $request = ConvertFrom-Json -InputObject $line
 if ($request.follow) {
   while ($null -ne $line) {
     $request = ConvertFrom-Json -InputObject $line
-    $focus = $null
-    if ($request.self) { try { $focus = [ActiveWindow]::Focus($request.self) } catch {} }
-    $writer.WriteLine((ConvertTo-Json -InputObject @{ id = $request.id; focus = $focus } -Depth 4 -Compress))
+    $reply = @{ id = $request.id; focus = $null }
+    if ($request.named -and $request.self) {
+      # Never cache a previous walk. Only the helper process is reused.
+      try {
+        $view = [ActiveWindow]::new($request.self)
+        $view.Walk($true)
+        if ($view.Active()) { $reply.view = $view }
+      } catch {}
+    } elseif ($request.window) {
+      # Read only. Start with the current foreground window every time.
+      try {
+        $view = [ActiveWindow]::new($request.self)
+        if ($view.window -ceq $request.window) {
+          $view.Probe($request.x, $request.y)
+          if ($view.Active()) { $reply.view = $view }
+        }
+      } catch {}
+    } elseif ($request.self) {
+      try { $reply.focus = [ActiveWindow]::Focus($request.self) } catch {}
+    }
+    $writer.WriteLine((ConvertTo-Json -InputObject $reply -Depth 4 -Compress))
+    $view = $reply = $null
     $line = [Console]::ReadLine()
   }
   exit 0
 }
 # Starting took until here. From now on the app is being asked.
 $writer.WriteLine('"ready"')
-$view = [ActiveWindow]::new($request.self)
+if ($request.at) {
+  $view = [ActiveWindow]::new($request.self, $request.at.x, $request.at.y)
+} else {
+  $view = [ActiveWindow]::new($request.self)
+}
 if ($request.window) {
   if ($request.window -cne $view.window) { exit 1 }
   $view.Probe($request.x, $request.y)
 } else {
-  $view.Walk()
+  $view.Walk([bool]$request.named)
 }
 if (!$view.Active()) { exit 1 }
 $writer.WriteLine((ConvertTo-Json -InputObject $view -Depth 4 -Compress))
@@ -58,7 +82,7 @@ const token = (value) =>
 
 function item(value) {
   if (!value) return null;
-  const { id, role, x, y, width, height } = value;
+  const { id, role, x, y, width, height, state } = value;
   const sensitive = !!(value.sensitive || value.isPassword || value.password);
   const name =
     sensitive || ["window", "dialog", "document"].includes(role)
@@ -69,6 +93,7 @@ function item(value) {
   const extended = typeof value.enabled === "boolean";
   if (
     !token(id) ||
+    (state != null && typeof state !== "boolean") ||
     !roles.has(role) ||
     (!name &&
       !sensitive &&
@@ -94,19 +119,25 @@ function item(value) {
     ])
       result[key] = value[key] === true;
   if (sensitive) result.sensitive = true;
+  if (state != null) result.state = state;
   return result;
 }
 
-function snapshotData(value) {
+function snapshotData(value, named) {
   if (
     !token(value?.window) ||
     !Array.isArray(value.controls) ||
-    value.controls.length > 96
+    value.controls.length > (named ? 512 : 96) ||
+    (value.truncated !== undefined && typeof value.truncated !== "boolean")
   )
     return null;
   const controls = value.controls.map(item).filter(Boolean);
   if (new Set(controls.map((c) => c.id)).size !== controls.length) return null;
-  return { window: value.window, controls };
+  return {
+    window: value.window,
+    controls,
+    ...(value.truncated && { truncated: true }),
+  };
 }
 
 function sameTarget(reply, window, expected) {
@@ -119,6 +150,7 @@ function sameTarget(reply, window, expected) {
   const current = item(reply.controls[0]);
   return (
     current &&
+    current.state === expected.state &&
     Object.keys(expected).every((key) => current[key] === expected[key])
   );
 }
@@ -158,6 +190,8 @@ function createAdapter(
   start = process.platform === "win32" && spawn,
   {
     timeout = 1850,
+    reader,
+    names,
     daemon = start === spawn ? getDaemonClient : () => null,
   } = {},
 ) {
@@ -168,6 +202,22 @@ function createAdapter(
     const failure = reading ? null : false;
     if (!start || signal?.aborted) return Promise.resolve(failure);
     const request = { self: process.pid };
+    if (reading && options?.named === true) {
+      // Keep long local walks off the keyboard helper. A separate display
+      // still requires its own point-bound one-shot lookup.
+      if (names && !options.at && !daemon()) return names.snapshot(signal);
+      request.named = true;
+    }
+    if (options?.at) {
+      const { x, y } = options.at;
+      if (
+        ![x, y].every(
+          (v) => Number.isSafeInteger(v) && Math.abs(v) <= 1_000_000,
+        )
+      )
+        return Promise.resolve(failure);
+      request.at = { x, y };
+    }
     let expected;
     if (!reading) {
       expected = item(control);
@@ -176,24 +226,48 @@ function createAdapter(
       request.window = window;
       request.x = Math.floor(expected.x + expected.width / 2);
       request.y = Math.floor(expected.y + expected.height / 2);
+      if (!press && !request.at) {
+        const probe = !daemon() && reader?.probe(request, signal);
+        if (probe)
+          return probe.then(
+            (reply) =>
+              !signal?.aborted && !!sameTarget(reply, window, expected),
+          );
+      }
       request.press = press;
     }
 
     const client = daemon();
     if (client)
       return (async () => {
-        if (!(await client.connected))
-          return signal?.aborted ? failure : legacy();
+        if (!(await client.connected)) {
+          if (signal?.aborted) return failure;
+          if (reading && request.named && names && !options.at)
+            return names.snapshot(signal);
+          if (!reading && !press && !request.at) {
+            const probe = reader?.probe(request, signal);
+            if (probe)
+              return probe.then(
+                (reply) =>
+                  !signal?.aborted && !!sameTarget(reply, window, expected),
+              );
+          }
+          return legacy();
+        }
         if (signal?.aborted) return failure;
-        const params = { window, control: expected };
+        const params = { window, control: expected, at: options?.at };
         const opts = { signal, timeout };
         if (reading) {
           const data = await client.request(
             "snapshot",
-            { full: options?.full !== false },
+            {
+              full: options?.full !== false,
+              named: options?.named === true,
+              at: options?.at,
+            },
             opts,
           );
-          const snap = snapshotData(data);
+          const snap = snapshotData(data, options?.named);
           return (
             snap && { ...snap, monitor: data.monitor, partial: data.partial }
           );
@@ -264,7 +338,11 @@ function createAdapter(
           child.stdout.setEncoding("utf8").on("data", async (chunk) => {
             if (done) return;
             buffer += chunk;
-            if (checking || buffer.length > 96 * 1024 || result !== undefined)
+            if (
+              checking ||
+              buffer.length > (request.named ? 512 : 96) * 1024 ||
+              result !== undefined
+            )
               return cancel();
             if (!ready && /^"ready"\r?\n/.test(buffer)) {
               buffer = buffer.replace(/^"ready"\r?\n/, "");
@@ -274,7 +352,7 @@ function createAdapter(
             try {
               const reply = JSON.parse(buffer);
               buffer = "";
-              if (reading) return (result = snapshotData(reply));
+              if (reading) return (result = snapshotData(reply, request.named));
               if (confirmed) return (result = reply === true);
               if (signal?.aborted || !sameTarget(reply, window, expected))
                 return cancel();
@@ -306,6 +384,7 @@ function createAdapter(
     }
   }
   return {
+    close: () => names?.dispose(),
     snapshot: (options) => run("snapshot", options),
     matches: (options) => run("matches", options),
     press: (options) => run("press", options),
@@ -358,13 +437,18 @@ function createKeys(
       current.buffer += chunk;
       const lines = current.buffer.split("\n");
       current.buffer = lines.pop();
-      if (current.buffer.length > 4096) return gone();
+      const limit = current.named ? 512 * 1024 : 4096;
+      if (
+        current.buffer.length > limit ||
+        lines.some((line) => line.length > limit)
+      )
+        return gone();
       for (const line of lines)
         try {
-          const { id, focus } = JSON.parse(line);
+          const reply = JSON.parse(line);
           current.ready = true;
           failures = 0;
-          current.waiting.get(id)?.(focusData(focus, token));
+          current.waiting.get(reply.id)?.(reply);
         } catch {
           return gone();
         }
@@ -382,6 +466,7 @@ function createKeys(
         helper = undefined;
         return resolve(null);
       }
+      current.named = request.named === true;
       const id = ++count;
       // A helper that never answers is stuck, so it goes. The first answer can
       // take several seconds on a slow computer.
@@ -390,7 +475,9 @@ function createKeys(
         current.ready ? 5000 : 30_000,
       );
       stuck.unref();
-      const abort = () => resolve(null);
+      // A partially read map is never usable. Stop the slow walk as soon
+      // as its owner cancels so it cannot delay a subsequent request.
+      const abort = () => (request.named ? close(current) : resolve(null));
       current.waiting.set(id, (value) => {
         clearTimeout(stuck);
         current.waiting.delete(id);
@@ -426,9 +513,22 @@ function createKeys(
           await c.request("getForegroundWindow", {}, { signal }),
           token,
         );
-      if (helper?.ready) return ask({ self: process.pid }, signal);
-      if (!helper && !signal?.aborted) void ask({});
+      if (helper?.ready) {
+        const reply = await ask({ self: process.pid }, signal);
+        return focusData(reply?.focus, token);
+      }
+      if (!helper && !signal?.aborted) warm();
+
       return null;
+    },
+    async snapshot(signal) {
+      const reply = await ask({ self: process.pid, named: true }, signal);
+      return signal?.aborted ? null : snapshotData(reply?.view, true);
+    },
+    // Only use an already running helper. A failed probe is final.
+    probe(request, signal) {
+      if (helper?.ready)
+        return ask(request, signal).then((reply) => reply?.view);
     },
     warm,
     dispose: () => close(),

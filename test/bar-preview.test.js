@@ -40,13 +40,18 @@ function loadBar(options = {}) {
         this.children = nodes;
       },
       setAttribute: (name, value) => (attributes[name] = value),
+      getAttribute: (name) => attributes[name],
+      removeAttribute: (name) => delete attributes[name],
       matches: () => false,
       querySelector() {
         return this.children.find((c) => c?.id?.startsWith?.(".prog"))
           ?.children[0];
       },
       getContext: () => ({ measureText: (t) => ({ width: t.length * 7 }) }),
-      focus() {},
+      focus() {
+        sandbox.document.activeElement = this;
+      },
+      async play() {},
     };
   }
   const get = (id) => {
@@ -67,7 +72,7 @@ function loadBar(options = {}) {
     document: {
       getElementById: get,
       querySelector: () => null,
-      createElement: (tag) => element(tag),
+      createElement: (tag) => options.createElement?.(tag) ?? element(tag),
     },
     screen: { availHeight: 900 },
     getComputedStyle: () => ({ font: "14px sans-serif" }),
@@ -82,7 +87,7 @@ function loadBar(options = {}) {
     navigator: {
       mediaDevices: {
         getUserMedia: options.getUserMedia || (async () => stream),
-        getDisplayMedia: async () => stream,
+        getDisplayMedia: options.getDisplayMedia || (async () => stream),
       },
     },
     AudioContext: class {
@@ -128,6 +133,13 @@ function loadBar(options = {}) {
     },
   };
   const source = fs.readFileSync(path.join(__dirname, "../app/bar.js"), "utf8");
+  if (options.VideoFrame) {
+    sandbox.VideoFrame = options.VideoFrame;
+    vm.runInNewContext(
+      fs.readFileSync(path.join(__dirname, "../app/screen-sample.js"), "utf8"),
+      sandbox,
+    );
+  }
   vm.runInNewContext(source, sandbox, { filename: "bar.js" });
   const text = (node) =>
     typeof node === "string"
@@ -137,6 +149,7 @@ function loadBar(options = {}) {
     get,
     sent,
     processors,
+    active: () => sandbox.document.activeElement,
     text: (id) => text(get(id)),
     // The two buttons under a message.
     buttons: () => get("sheet").children.at(-1).children,
@@ -145,6 +158,78 @@ function loadBar(options = {}) {
     submit: () => get("command").onsubmit({ preventDefault() {} }),
   };
 }
+
+test("practice is announced and reachable by Tab without submitting a command", async () => {
+  const { ui, get, sent, key, text, active } = loadBar();
+  const input = get("prompt");
+  const tab = (target, options) => {
+    let prevented = false;
+    key({
+      key: "Tab",
+      target,
+      preventDefault: () => (prevented = true),
+      ...options,
+    });
+    return prevented;
+  };
+  get("go").hidden = true; // Continue without voice.
+  const gear = get("gear");
+  assert.equal(tab(gear), false);
+  await ui("practice", {
+    title: "Type “Turn on dark mode”",
+    text: "This is practice.",
+    button: "Skip",
+  });
+  assert.match(
+    text("live"),
+    /Turn on dark mode.*This is practice.*Shift\+Tab.*Skip/,
+  );
+  assert.equal(input.getAttribute("aria-description"), text("live"));
+  assert.equal(tab(input), false);
+  assert.equal(tab(gear, { altKey: true }), false);
+  get("settings").hidden = false;
+  assert.equal(tab(gear), false);
+  get("settings").hidden = true;
+  assert.equal(tab(gear), true);
+  assert.equal(tab(input, { shiftKey: true }), true);
+  await ui("focus", "last");
+  assert.equal(active(), gear);
+  get("go").hidden = false;
+  assert.equal(tab(gear), false);
+  assert.equal(tab(get("go")), true);
+  assert.deepEqual(sent, [
+    ["next", "practice"],
+    ["next", "practice:last"],
+    ["next", "practice"],
+  ]);
+  await ui("practice", null);
+  assert.equal(tab(get("go")), false);
+  assert.equal(input.getAttribute("aria-description"), undefined);
+  assert.equal(text("live"), "");
+});
+
+test("Tab leaves Stop and the keyboard alone during a voice request", async () => {
+  const { ui, get, key, active, sent, submit } = loadBar();
+  await ui("practice", {
+    title: "Try a request",
+    text: "Sample",
+    button: "Skip",
+  });
+  await submit();
+  const stop = get("stop");
+  stop.focus();
+  for (const target of [stop, get("go"), get("prompt")])
+    key({
+      key: "Tab",
+      target,
+      shiftKey: target === get("prompt"),
+      preventDefault: assert.fail,
+    });
+  assert.equal(active(), stop);
+  assert.equal(stop.hidden, false);
+  assert.deepEqual(sent, []);
+  await ui("reset");
+});
 
 test("leaving an update notice settles just that check, once", async () => {
   const { ui, sent, key, buttons, submit, get } = loadBar();
@@ -398,6 +483,54 @@ test("only the current voice startup error reaches the bar after reset", async (
   }
 });
 
+test("the bar keeps setup's trial number with the microphone request", async () => {
+  const requests = [];
+  const { ui } = loadBar({
+    invoke: async (name, ...args) => {
+      if (name === "voice") requests.push(args);
+    },
+  });
+  await ui("listen", 42);
+  assert.deepEqual(requests, [[false, 42]]);
+});
+
+for (const phase of ["connecting", "listening"])
+  test("releasing the display keeps voice " + phase, async (t) => {
+    const connecting = Promise.withResolvers();
+    const track = { stop: t.mock.fn() };
+    const screen = { stop: t.mock.fn() };
+    const { sent, ui, submit, processors } = loadBar({
+      invoke: (name) =>
+        name === "voice" ? connecting.promise : Promise.resolve({}),
+      getUserMedia: async () => ({
+        getAudioTracks: () => [track],
+        getTracks: () => [track],
+      }),
+      getDisplayMedia: async () => ({
+        getVideoTracks: () => [screen],
+        getTracks: () => [screen],
+      }),
+    });
+    t.after(() => ui("reset"));
+    const start = submit();
+    if (phase === "connecting") await ui("release");
+    connecting.resolve({ rate: 24000, capture: true });
+    await start;
+    if (phase === "listening") await ui("release");
+    assert.equal(processors.length, 1);
+    assert.equal(track.stop.mock.callCount(), 0);
+    assert.equal(screen.stop.mock.callCount(), phase === "listening" ? 1 : 0);
+    const data = new ArrayBuffer(960);
+    processors[0].port.onmessage({ data });
+    track.onended();
+    assert.deepEqual(sent, [
+      ["audio", data],
+      ["stop", "microphone"],
+    ]);
+    assert.equal(track.stop.mock.callCount(), 1);
+    assert.equal(screen.stop.mock.callCount(), 1);
+  });
+
 test("a second press while voice connects opens no extra microphone", async () => {
   const connecting = Promise.withResolvers();
   let opened = 0;
@@ -487,4 +620,51 @@ test("Escape and typing stop voice after a reply or missed speech", async (t) =>
     assert.deepEqual(sent, [["stop"]]);
     await ui("reset");
   }
+});
+
+test("screen sampling reuses only identical pixels and delivers both zoom images", async () => {
+  let pixel = 1,
+    encodes = 0,
+    closed = false;
+  const { ui, sent } = loadBar({
+    getDisplayMedia: async () => ({ getVideoTracks: () => [{}] }),
+    VideoFrame: class {
+      displayWidth = 8;
+      displayHeight = 4;
+      close() {
+        closed = true;
+      }
+    },
+    createElement(tag) {
+      if (tag === "video")
+        return { videoWidth: 8, videoHeight: 4, async play() {} };
+      if (tag === "canvas")
+        return {
+          getContext: () => ({
+            measureText: () => ({ width: 1 }),
+            drawImage() {},
+            getImageData: () => ({ data: new Uint32Array([pixel]) }),
+          }),
+          toDataURL: () => "image" + ++encodes,
+        };
+    },
+  });
+  const read = async (kind, arg) => {
+    await ui("media", { kind, arg, id: 1 });
+    const [name, id, value, error] = sent.pop();
+    assert.equal(name, "result");
+    assert.equal(id, 1);
+    assert.ifError(error);
+    return value;
+  };
+  assert.equal(await read("frame", { prefetch: 1 }), "image1");
+  assert.equal(await read("frame", { validate: 1 }), "image1");
+  assert.equal(await read("frame", { prefetch: 2 }), "image2");
+  pixel++;
+  assert.equal(await read("frame", { validate: 2 }), "image3");
+  const zoom = await read("zoom", { x: 0, y: 0, w: 500, h: 500 });
+  assert.equal(zoom.frame, "image4");
+  assert.equal(zoom.image, "image5");
+  assert.equal(zoom.region.w, 500);
+  assert.ok(closed);
 });

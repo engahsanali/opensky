@@ -7,6 +7,7 @@ const { isWorkflow, workflow } = require("../app/workflows");
 const { maxSteps } = require("../app/commands");
 const ChatCompletions = require("../app/chat-completions");
 const LocalVision = require("../app/local-vision");
+const { Guard } = require("../app/controls/guard");
 
 function setup(t, check = async () => {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "workflows-"));
@@ -30,7 +31,7 @@ function setup(t, check = async () => {}) {
       for (const step of steps) {
         const action = await resolveStep(step, check);
         if (action) actions.push(action);
-        if (guard.unverified) break;
+        if (options.guard.unverified) break;
       }
     },
   };
@@ -120,6 +121,260 @@ function button(x) {
   };
 }
 
+function named(name, role, state, x) {
+  const item = { ...button(x), name, role };
+  Object.assign(item.target.control, { role, state });
+  return item;
+}
+
+test("a fresh run after a manual Next cannot advance past the selected page", async (t) => {
+  const { run, actions, guard } = setup(t);
+  // Every tab remains visible, including both the starting and ending labels.
+  // Simulate only the click that the workflow hands to the desktop executor.
+  let page = 1;
+  guard.map = async () => [
+    ...[1, 2, 3].map((n) =>
+      named("Page " + n, "tab", n === page + actions.length, 100 * n),
+    ),
+    named("Next", "button", undefined, 400),
+  ];
+  await run(
+    'save workflow advance ["expect selected Page 1","click Next","expect selected Page 2"]',
+  );
+  assert.equal(await run("run workflow advance"), "Workflow complete");
+  assert.deepEqual(actions.splice(0), [{ action: "click", x: 400, y: 40 }]);
+  page = 2;
+  await assert.rejects(run("run workflow advance"));
+  assert.deepEqual(actions, []);
+});
+
+test("each state requires one control of the right kind with an explicit boolean", async (t) => {
+  const { run, actions, guard } = setup(t);
+  for (const [role, yes, no] of [
+    ["tab", "selected", "unselected"],
+    ["radio", "selected", "unselected"],
+    ["checkbox", "checked", "unchecked"],
+    ["switch", "checked", "unchecked"],
+    ["menuitem", "expanded", "collapsed"],
+  ]) {
+    for (const [word, expected] of [
+      [yes, true],
+      [no, false],
+    ]) {
+      await run(
+        'save workflow sample ["expect ' + word + ' Preview","scroll down"]',
+      );
+      const right = named("Preview", role, expected, 100);
+      for (const list of [
+        [named("Preview", role, !expected, 100)],
+        [named("Preview", role, undefined, 100)],
+        [named("Preview", role, 0, 100)],
+        [named("Preview", "button", expected, 100)],
+        [right, named("Preview", role, !expected, 200)],
+        [right, named("Preview", "button", undefined, 200)],
+        [named(word + " Preview", role, expected, 100)],
+      ]) {
+        guard.map = async () => list;
+        await assert.rejects(
+          run("run workflow sample"),
+          /one matching control/,
+        );
+        assert.deepEqual(actions, []);
+      }
+      guard.map = async () => [right];
+      assert.equal(await run("run workflow sample"), "Workflow complete");
+      assert.equal(actions.splice(0).length, 1);
+      await run("delete workflow sample");
+    }
+  }
+});
+
+test("existing labels, explicit names and input values keep their literal meaning", async (t) => {
+  const { run, actions, guard, file } = setup(t);
+  fs.writeFileSync(file, JSON.stringify({ old: ["expect Selected photos"] }));
+  await run('save workflow literal ["expect named Selected photos"]');
+  await run('save workflow parameter ["expect {{label}}"]');
+  await run('save workflow selected ["expect selected {{label}}"]');
+  await run('save workflow click ["click Selected photos"]');
+  const before = fs.readFileSync(file, "utf8");
+  guard.map = async () => [named("Selected photos", "button", undefined, 200)];
+  for (const command of [
+    "old",
+    "literal",
+    "parameter with Selected photos",
+    "click",
+  ])
+    assert.equal(await run("run workflow " + command), "Workflow complete");
+  assert.deepEqual(actions, [{ action: "click", x: 200, y: 40 }]);
+  guard.map = async () => [named("Travel", "tab", true, 120)];
+  await assert.rejects(
+    run("run workflow parameter with selected Travel"),
+    /one matching control/,
+  );
+  assert.equal(
+    await run("run workflow selected with Travel", true),
+    "Workflow complete",
+  );
+  assert.equal(fs.readFileSync(file, "utf8"), before);
+  guard.map = async () => [named("photos", "tab", true, 120)];
+  await assert.rejects(run("run workflow old"), /one matching control/);
+  await assert.rejects(run("run workflow literal"), /one matching control/);
+});
+
+test("a broken condition later in a workflow fails before the first step", async (t) => {
+  const { run, actions, file } = setup(t);
+  for (const condition of [
+    "expect selected",
+    "expect named",
+    "wait for expanded {{bad key}}",
+    "expect checked " + "a".repeat(97),
+  ]) {
+    await assert.rejects(
+      run("save workflow bad " + JSON.stringify(["scroll down", condition])),
+    );
+  }
+  await run('save workflow bound ["scroll down","expect checked {{item}}"]');
+  await assert.rejects(
+    run("run workflow bound with " + "a".repeat(97)),
+    /control name/,
+  );
+  fs.writeFileSync(
+    file,
+    JSON.stringify({ bad: { version: 3, steps: ["scroll down"] } }),
+  );
+  await assert.rejects(run("run workflow bad"));
+  assert.deepEqual(actions, []);
+});
+
+test("wait for a state follows the original window and checks the fresh target", async (t) => {
+  const { run, guard, actions } = setup(t);
+  const off = named("Wi-Fi", "switch", false, 130);
+  const on = named("Wi-Fi", "switch", true, 130);
+  const replacement = named("Wi-Fi", "switch", true, 130);
+  replacement.target.window = "other";
+  await run('save workflow connect ["wait for checked Wi-Fi","scroll down"]');
+  const seen = [];
+  guard.access.run = async (method, target) => {
+    seen.push([method, target.control.state]);
+    return true;
+  };
+  const snapshots = [[off], [replacement], [off], [on], [on]];
+  guard.map = async () => snapshots.shift();
+  await assert.rejects(run("run workflow connect"), /window changed/);
+  assert.deepEqual(actions, []);
+  assert.equal(await run("run workflow connect"), "Workflow complete");
+  assert.deepEqual(seen, [["matches", true]]);
+  assert.equal(actions.length, 1);
+});
+
+test("a stale, replaced or lost prerequisite blocks the following step", async (t) => {
+  const { run, actions, guard } = setup(t);
+  const preview = named("Preview", "checkbox", true, 200);
+  const exportButton = named("Export", "button", undefined, 320);
+  await run('save workflow publish ["expect checked Preview","click Export"]');
+  for (const list of [
+    [],
+    [named("Preview", "checkbox", false, 200)],
+    [named("Preview", "checkbox", true, 240)],
+    [named("Preview", "switch", true, 200)],
+    [preview, named("Preview", "checkbox", false, 240)],
+  ]) {
+    const snapshots = [
+      [preview, exportButton],
+      [...list, exportButton],
+    ];
+    guard.map = async () => snapshots.shift();
+    await assert.rejects(run("run workflow publish"), /target changed/);
+  }
+  guard.map = async () => [preview, exportButton];
+  guard.access.run = async () => "late";
+  await assert.rejects(run("run workflow publish"), /target changed/);
+  assert.deepEqual(actions, []);
+});
+
+test("an empty first scan still binds a state wait to the active window", async (t) => {
+  const { run, actions, guard } = setup(t);
+  const replacement = named("Preview", "checkbox", false, 240);
+  replacement.target.window = "replacement";
+  let count = 0;
+  guard.map = async () => {
+    guard.looked = Promise.resolve(count ? "replacement" : "main");
+    return count++ ? [replacement] : [];
+  };
+  await run(
+    'save workflow inspect ["wait for unchecked Preview","scroll down"]',
+  );
+  await assert.rejects(run("run workflow inspect"), /window changed/);
+  assert.deepEqual(actions, []);
+});
+
+test("a state change after resolution blocks even an action without review", async (t) => {
+  const { run, options, actions } = setup(t);
+  let selected = true;
+  const guard = new Guard({
+    bounds: () => ({ x: 0, y: 0, width: 1000, height: 1000 }),
+    read: async () => "same pixels",
+    approve: assert.fail,
+    access: {
+      close() {},
+      async run(method) {
+        if (method === "matches") return true;
+        assert.equal(method, "snapshot");
+        return {
+          window: "sample",
+          controls: [
+            {
+              id: "one",
+              name: "Page 1",
+              role: "tab",
+              state: selected,
+              x: 40,
+              y: 40,
+              width: 80,
+              height: 40,
+            },
+          ],
+        };
+      },
+    },
+  });
+  options.guard = guard;
+  const execute = options.run;
+  options.run = (steps, resolve) =>
+    execute(steps, async (step, check) => {
+      const action = await resolve(step, check);
+      if (action) {
+        selected = false;
+        await guard.before(action, check, { requireReview: true });
+      }
+      return action;
+    });
+  await run('save workflow review ["expect selected Page 1","scroll down"]');
+  await assert.rejects(run("run workflow review"), /target changed/);
+  assert.deepEqual(actions, []);
+});
+
+test("Stop or takeover during a state check prevents any later input", async (t) => {
+  for (const stop of [true, false]) {
+    let taken = false;
+    const { run, guard, controller, actions } = setup(t, async () => {
+      if (taken) throw Error("Paused · You took control");
+    });
+    await run('save workflow publish ["expect expanded File","scroll down"]');
+    guard.map = async () => [named("File", "menuitem", true, 200)];
+    guard.access.run = async () => {
+      if (stop) controller.abort();
+      else taken = true;
+      return true;
+    };
+    await assert.rejects(
+      run("run workflow publish"),
+      stop ? { name: "AbortError" } : /took control/,
+    );
+    assert.deepEqual(actions, []);
+  }
+});
+
 test("replay waits for a delayed control and resolves the click again after movement", async (t) => {
   const { run, actions, guard } = setup(t);
   const snapshots = [[], [button(80)], [button(100)]];
@@ -180,6 +435,50 @@ test("duplicate, overlapping, missing and stale targets stop the replay", async 
   guard.access.run = async () => false;
   await assert.rejects(run("run workflow choose"), /target changed/);
   assert.equal(actions.length, 0);
+});
+
+test("named workflow steps never infer uniqueness from a partial scan", async (t) => {
+  const { run, options, actions } = setup(t);
+  const controls = Array.from({ length: 130 }, (_, i) => ({
+    id: String(i),
+    role: "button",
+    name: i === 129 ? "Save" : "Item " + i,
+    x: (i % 20) * 50,
+    y: Math.floor(i / 20) * 50,
+    width: 40,
+    height: 40,
+  }));
+  let truncated = true;
+  const scans = [];
+  options.guard = new Guard({
+    access: {
+      close() {},
+      async run(method, request) {
+        if (method === "matches") return true;
+        assert.equal(method, "snapshot");
+        scans.push(request.named);
+        return {
+          window: "main",
+          controls: truncated ? controls.slice(0, 64) : controls,
+          truncated,
+        };
+      },
+    },
+    bounds: () => ({ x: 0, y: 0, width: 1000, height: 1000 }),
+    read: async () => "sample",
+  });
+  await run('save workflow choose ["expect Save","click Save"]');
+  await run('save workflow direct ["click Save"]');
+  controls[0].name = "Save";
+  await assert.rejects(run("run workflow choose"), /one matching control/);
+  await assert.rejects(run("run workflow direct"), /one matching control/);
+  truncated = false;
+  await assert.rejects(run("run workflow choose"), /one matching control/);
+  assert.deepEqual(actions, []);
+  controls[0].name = "Close";
+  await run("run workflow choose");
+  assert.deepEqual(actions, [{ action: "click", x: 470, y: 320 }]);
+  assert.deepEqual(scans, [true, true, true, true, true]);
 });
 
 test("a stopped workflow cannot resume when its pending observation resolves", async (t) => {

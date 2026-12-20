@@ -261,17 +261,25 @@ driver.press = (value) => {
     throw Error("Unsupported shortcut");
   let mask = 0;
   const held = [];
+  let releaseError;
   try {
     for (const k of chord) {
-      mask |= modifiers[k] || 0;
-      driver.key(keys[k][mac ? 0 : 1], true, mask);
+      const flags = mask | (modifiers[k] || 0);
+      driver.key(keys[k][mac ? 0 : 1], true, flags);
+      mask = flags;
       held.unshift(k);
     }
   } finally {
     for (const k of held) {
       mask &= ~(modifiers[k] || 0);
-      driver.key(keys[k][mac ? 0 : 1], false, mask);
+      try {
+        driver.key(keys[k][mac ? 0 : 1], false, mask);
+      } catch (error) {
+        // Attempt every remaining release without masking a failed press.
+        releaseError ??= error;
+      }
     }
   }
+  if (releaseError) throw releaseError;
 };
 module.exports = driver;

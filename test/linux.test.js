@@ -80,10 +80,33 @@ test("X11 uses xdotool, other Wayland compositors never fall through to X11 inpu
   );
   assert.deepEqual(calls, [
     ["xdotool", ["key", "--clearmodifiers", "alt+Tab"], undefined, signal],
-    ["xdotool", ["type", "--delay", "0", "--file", "-"], "hello", signal],
+    [
+      "xdotool",
+      ["type", "--clearmodifiers", "--delay", "0", "--file", "-"],
+      "hello",
+      signal,
+    ],
   ]);
   for (const name of ["ctrl+--help", "__proto__", "a+b", "alt+"])
     assert.throws(() => chord(name));
+});
+test("X11 keeps approval modifiers out of clicks and wheel events", async () => {
+  const calls = [];
+  const driver = linux({}, async (name, args) => {
+    assert.equal(name, "xdotool");
+    calls.push(args);
+  });
+  await driver.click({}, "left", 2);
+  await driver.click({}, "right", 1);
+  await driver.scroll(-300);
+  await driver.scroll(100);
+  await driver.scroll(0);
+  assert.deepEqual(calls, [
+    ["click", "--clearmodifiers", "--repeat", "2", "1"],
+    ["click", "--clearmodifiers", "--repeat", "1", "3"],
+    ["click", "--clearmodifiers", "--repeat", "3", "--delay", "12", "4"],
+    ["click", "--clearmodifiers", "--repeat", "1", "--delay", "12", "5"],
+  ]);
 });
 test("X11 never starts a cancelled shortcut or retries a failed key", async () => {
   const driver = linux({}, assert.fail);

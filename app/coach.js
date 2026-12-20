@@ -17,10 +17,30 @@ function guide(card) {
       ? btn("pri", card.next, tell("next"))
       : h("button.link", { onclick: tell("next") }, card.skip),
   );
+  if (document.hasFocus()) $("title").focus();
 }
 sky.on((name, data) => {
   if (name === "guide") guide(data);
+  if (name === "focus")
+    (data ? $("row").lastElementChild : $("title"))?.focus();
 });
+document.onkeydown = (event) => {
+  if (
+    event.key !== "Tab" ||
+    event.isComposing ||
+    event.ctrlKey ||
+    event.altKey ||
+    event.metaKey
+  )
+    return;
+  const row = $("row");
+  const leave = event.shiftKey
+    ? event.target === $("title") || event.target === row.firstElementChild
+    : event.target === row.lastElementChild;
+  if (!leave) return;
+  event.preventDefault();
+  sky.send("coach", event.shiftKey ? "bar:last" : "bar");
+};
 new ResizeObserver(() => sky.send("height", $("coach").offsetHeight)).observe(
   $("coach"),
 );

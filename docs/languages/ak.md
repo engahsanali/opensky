@@ -22,13 +22,13 @@
 
 ## Twe Opensky
 
-[Opensky 0.9.3](https://github.com/saadkamal/opensky/releases/tag/v0.9.3) · [SHA-256](https://github.com/saadkamal/opensky/releases/download/v0.9.3/SHA256SUMS) · [Linux / Omarchy](../linux.md)
+[Opensky 0.9.7](https://github.com/saadkamal/opensky/releases/tag/v0.9.7) · [SHA-256](https://github.com/saadkamal/opensky/releases/download/v0.9.7/SHA256SUMS) · [Linux / Omarchy](../linux.md)
 
 | Sistem | Twe Opensky | Hyehyɛ |
 | --- | --- | --- |
-| macOS · Apple Silicon · 0.9.3 | [**DMG**](https://github.com/saadkamal/opensky/releases/download/v0.9.3/Opensky-0.9.3-mac-arm64.dmg) · [ZIP](https://github.com/saadkamal/opensky/releases/download/v0.9.3/Opensky-0.9.3-mac-arm64.zip) | Bue DMG na twe Opensky kɔ **Applications**. |
-| Windows · x64 · 0.9.3 | [**EXE**](https://github.com/saadkamal/opensky/releases/download/v0.9.3/Opensky-0.9.3-win-x64-Setup.exe) · [ZIP](https://github.com/saadkamal/opensky/releases/download/v0.9.3/Opensky-0.9.3-win-x64.zip) | Bue `Setup.exe`. Sɛ wopaw ZIP a, yi folda no nyinaa fi mu na bue `Opensky.exe`. |
-| Linux · x64 · 0.9.3 | [**AppImage**](https://github.com/saadkamal/opensky/releases/download/v0.9.3/Opensky-0.9.3-linux-x64.AppImage) · [**tar.gz**](https://github.com/saadkamal/opensky/releases/download/v0.9.3/Opensky-0.9.3-linux-x64.tar.gz) | Hyehyɛ [kɔmputa nnwinnade](../linux.md), yi nkrataa a wɔamia no fi mu na bue `./opensky`. Sɛ wode AppImage di dwuma a (`chmod +x Opensky-0.9.3-linux-x64.AppImage && ./Opensky-0.9.3-linux-x64.AppImage`). |
+| macOS · Apple Silicon · 0.9.7 | [**DMG**](https://github.com/saadkamal/opensky/releases/download/v0.9.7/Opensky-0.9.7-mac-arm64.dmg) · [ZIP](https://github.com/saadkamal/opensky/releases/download/v0.9.7/Opensky-0.9.7-mac-arm64.zip) | Bue DMG na twe Opensky kɔ **Applications**. |
+| Windows · x64 · 0.9.7 | [**EXE**](https://github.com/saadkamal/opensky/releases/download/v0.9.7/Opensky-0.9.7-win-x64-Setup.exe) · [ZIP](https://github.com/saadkamal/opensky/releases/download/v0.9.7/Opensky-0.9.7-win-x64.zip) | Bue `Setup.exe`. Sɛ wopaw ZIP a, yi folda no nyinaa fi mu na bue `Opensky.exe`. |
+| Linux · x64 · 0.9.7 | [**AppImage**](https://github.com/saadkamal/opensky/releases/download/v0.9.7/Opensky-0.9.7-linux-x64.AppImage) · [**tar.gz**](https://github.com/saadkamal/opensky/releases/download/v0.9.7/Opensky-0.9.7-linux-x64.tar.gz) | Hyehyɛ [kɔmputa nnwinnade](../linux.md), yi nkrataa a wɔamia no fi mu na bue `./opensky`. Sɛ wode AppImage di dwuma a (`chmod +x Opensky-0.9.7-linux-x64.AppImage && ./Opensky-0.9.7-linux-x64.AppImage`). |
 
 Wɔde dijitaal nsaano nkyerɛwee ahyɛ Mac ne Windows fael no ase. Apple agye Mac dwumadi ne disk mfonini no atom. X11 de `xdotool` di dwuma. Wɔ Omarchy so, di Hyprland akwankyerɛ no akyi na ma adwumahyɛbea no ntena mfɛnsere no so na hyehyɛ akwan tiawa. Hyprland hia skrin baako a ɛreyɛ adwuma.
 

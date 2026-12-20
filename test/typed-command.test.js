@@ -3,6 +3,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { createRequire } = require("node:module");
+const { compileFunction } = require("node:vm");
 const { EventEmitter } = require("node:events");
 const { setImmediate: tick } = require("node:timers/promises");
 
@@ -46,10 +48,24 @@ function loadCommand(t, Client, driver = {}, cursor) {
   });
   stub("../app/codex", { Subscription: Client });
   const main = require.resolve("../app/main");
-  t.after(() => delete require.cache[main]);
-  require("../app/main");
+  // A real command must come from the bar's main frame.
+  const webContents = { mainFrame: {}, send() {} };
+  const fakeBar = {
+    webContents,
+    isDestroyed: () => false,
+    isFocused: () => false,
+  };
+  compileFunction(
+    fs.readFileSync(main, "utf8") + "\nbar=fakeBar;",
+    ["require", "__dirname", "fakeBar"],
+    { filename: main },
+  )(createRequire(main), path.dirname(main), fakeBar);
   const [command] = ipcMain.listeners("command");
-  return command;
+  return (event, input) =>
+    command(
+      { sender: webContents, senderFrame: webContents.mainFrame, ...event },
+      input,
+    );
 }
 
 test("a late typed command failure cannot stop its replacement", async (t) => {
@@ -175,4 +191,29 @@ test("GNOME asks to share for workflow replay only", async (t) => {
   await command({}, "delete workflow demo");
   assert.equal(requests, 1);
   assert.deepEqual(JSON.parse(fs.readFileSync(file)), {});
+});
+
+test("a different window or nested frame cannot submit a typed or browser command", async (t) => {
+  const attempted = [];
+  class Client {
+    constructor(_, callbacks) {
+      this.interrupt = callbacks.cancel;
+    }
+    async ask(text) {
+      attempted.push(text);
+    }
+  }
+  const command = loadCommand(t, Client);
+  for (const event of [
+    { sender: {} },
+    { senderFrame: {} },
+    { sender: null },
+    { senderFrame: null },
+  ]) {
+    await command(event, "Describe the screen");
+    await command(event, "browser type Search = test");
+  }
+  assert.deepEqual(attempted, []);
+  await command({}, "Describe the second screen");
+  assert.deepEqual(attempted, ["Describe the second screen"]);
 });

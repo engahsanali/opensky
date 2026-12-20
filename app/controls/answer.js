@@ -37,6 +37,8 @@ class Answer {
       undefined,
       rate,
     );
+    // A short approval answer keeps its own 360 ms pause.
+    this.speech.pauseBlocks = 18;
   }
   audio(bytes) {
     if (this.controller.signal.aborted) return;

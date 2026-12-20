@@ -3455,16 +3455,24 @@
             `${copy(`Private on ${here()}`, "Your screen and voice stay here. Works offline once downloaded.", "top")}<div class="card glass in d2"><div class="ln"><span class="st ok"></span><div>Enough memory<small>Needs 8 GB</small></div><span class="r">48 GB</span></div><div class="ln"><span class="st ok"></span><div>Enough storage<small>Needs 3 GB free</small></div><span class="r">212 GB free</span></div><div class="ln"><span class="st" id="d"></span><div>Qwen3-VL 2B<small>Good at questions and simple steps. ChatGPT does better at longer tasks.</small></div><span class="r" id="dr">1.9 GB</span></div><div class="prog"><i id="p"></i></div></div>${foot('<button class="btn pri" id="nx" data-a="dl">Download</button>')}`,
           );
         },
-        dl() {
-          S.ai = "On-device AI";
-          S.model = "Qwen3-VL 2B";
-          S.liveOk = S.live = false;
+        downloading() {
           const b = $("#nx");
-          b.dataset.a = "next";
+          b.insertAdjacentHTML(
+            "beforebegin",
+            '<button class="link" data-a="cancelDownload">Cancel</button>',
+          );
+          b.dataset.a = "useLocal";
           b.textContent = "Continue while it downloads";
           $("#d").className = "st go";
+        },
+        dl() {
+          V.downloading();
           go(async () => {
-            for (let i = 0; i <= 100; i += 2) {
+            for (
+              let i = parseFloat($("#p").style.width) || 0;
+              i <= 100;
+              i += 2
+            ) {
               $("#p").style.width = i + "%";
               $("#dr").textContent =
                 ((1.9 * i) / 100).toFixed(1) + " of 1.9 GB";
@@ -3472,7 +3480,8 @@
             }
             $("#d").className = "st ok";
             $("#dr").textContent = "Ready";
-            b.textContent = "Continue";
+            $('[data-a="cancelDownload"]').remove();
+            $("#nx").textContent = "Continue";
           });
         },
         key() {
@@ -3886,7 +3895,7 @@
               dock(
                 note(
                   "Did that work?",
-                  "Opensky clicked, but nothing on screen changed. It stopped so it doesn’t click twice.",
+                  "Opensky couldn’t confirm the result. It stopped to avoid a second click.",
                   b1("Stop", 'data-m="idle"') +
                     b2("Look again", 'data-m="work"'),
                 ),
@@ -4258,7 +4267,7 @@
         switch() {
           return page(
             "Switch AI",
-            `${link("ChatGPT", "Uses the plan you already have", "", 'data-go="chatgpt"')}${link("On " + here(), "Private and free. One 1.9 GB download.", "", 'data-go="local"')}${link("API key", "OpenAI, Google, OpenRouter, Vercel and more", "", 'data-go="key"')}${link("Your own server", "On your network or online", "", 'data-go="server"')}<p class="tip">Your current AI stays connected until the new one works.</p>`,
+            `${link("ChatGPT", "Uses the plan you already have", "", 'data-go="chatgpt"')}${link("On " + here(), "Private and free. One 1.9 GB download.", "", 'data-go="local"')}${S.ai !== "OpenRouter" ? link("OpenRouter", "Key from OPENROUTER_API_KEY", "", 'data-a="useRouter"') : ""}${link("API key", "OpenAI, Google, OpenRouter, Vercel and more", "", 'data-go="key"')}${link("Your own server", "On your network or online", "", 'data-go="server"')}<p class="tip">Your current AI stays connected until the new one works.</p>`,
             "ai",
           );
         },
@@ -4956,6 +4965,30 @@
           V.local();
         },
         dl: () => V.dl(),
+        cancelDownload() {
+          tok++;
+          $('[data-a="cancelDownload"]').remove();
+          $("#d").className = "st";
+          $("#nx").dataset.a = "dl";
+          $("#nx").textContent = "Resume";
+        },
+        useLocal() {
+          S.ai = "On-device AI";
+          S.model = "Qwen3-VL 2B";
+          S.liveOk = S.live = false;
+          S.sv = 0;
+          move(1);
+        },
+        useRouter() {
+          S.ai = "OpenRouter";
+          S.model = "GPT-6.1 Terra";
+          S.set.model = 0;
+          S.live = false;
+          S.liveOk = true;
+          S.pair = ["Gemini 3.8 Live", S.model];
+          S.page = "ai";
+          V.daily("settings");
+        },
         key() {
           S.sv = 1;
           V.key();
@@ -5379,9 +5412,7 @@
               () => {
                 at("ai");
                 A.local();
-                $("#nx").dataset.a = "next";
-                $("#nx").textContent = "Continue while it downloads";
-                $("#d").className = "st go";
+                V.downloading();
                 $("#p").style.width = "48%";
                 $("#dr").textContent = "0.9 of 1.9 GB";
               },
@@ -5399,6 +5430,8 @@
                 $("#d").className = "st no";
                 $("#p").style.width = "58%";
                 $("#dr").textContent = "1.1 of 1.9 GB";
+                $$(".card .ln")[1].querySelector("small").textContent =
+                  "Needs 1.9 GB free";
                 $("#nx").textContent = "Resume";
               },
             ],
@@ -6076,7 +6109,7 @@
             ],
             [
               "off-unsure",
-              "Nothing changed after a click",
+              "Couldn’t confirm a click",
               "Stops instead of clicking twice.",
               () => mode("unsure"),
             ],

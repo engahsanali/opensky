@@ -13,7 +13,7 @@ reset zoom
 open downloads
 ```
 
-[Opensky 0.9.3](../README.md#download) includes [numbered navigation](#choose-a-control-by-number) and [saved workflows](#save-and-replay-a-workflow). Both work with typed commands or local Whisper on supported connections.
+[Opensky 0.9.7](../README.md#download) includes [numbered navigation](#choose-a-control-by-number) and [saved workflows](#save-and-replay-a-workflow). Both work with typed commands or local Whisper on supported connections.
 
 ## What runs locally?
 
@@ -22,6 +22,10 @@ open downloads
 - **Live conversation.** Google or OpenAI hears you directly and can see your screen until you stop. [Privacy details](../SECURITY.md)
 
 Spoken English can include “Hey Opensky”, “Can you”, “Could you” and “please”. For example, try “Hey Opensky, can you open Chrome?” The greeting is optional. It won't turn the microphone on. For other languages, see the [exact local phrases](../app/phrases.json) or choose a [translated README](languages/README.md).
+
+## Use a separate browser window
+
+Type `open browser https://example.org/` to open a site in a temporary window. On a page with those controls, `browser type Search = ferry tickets` replaces the contents of **Search**, and `browser click Find` activates **Find**. Each action needs its own approval. Type `close browser` to end the session. The shorter `open browser` still opens your usual browser. [Supported controls and privacy](browser.md)
 
 ## Save and replay a workflow
 
@@ -43,8 +47,27 @@ save workflow select-view ["wait for {{section}}","click {{section}}","expect {{
 run workflow select-view {"section":"Reports","heading":"Overview"}
 ```
 
+If the tabs **Page 1**, **Page 2** and **Page 3** stay visible, `expect Page 1` can succeed on any of them. To advance only from the first page, check which tab is selected.
+
+```text
+save workflow advance ["expect selected Page 1","click Next","wait for selected Page 2"]
+run workflow advance
+```
+
+Running this again on Page 2 stops before clicking **Next**. Use the same checks after `expect` or `wait for`.
+
+| Control | Checks |
+| --- | --- |
+| Tab or radio button | `selected` · `unselected` |
+| Checkbox or switch | `checked` · `unchecked` |
+| Menu item with a submenu | `expanded` · `collapsed` |
+
+For example, `expect unchecked Preview` needs a unique **Preview** control that the app explicitly reports as off. Missing state, mixed values and duplicate names cannot satisfy a check. Opensky checks the state again before the next action, including after an approval. You can use an input such as `wait for selected {{section}}`.
+
+To look for a label that starts with a check word or “named”, use `expect named Selected photos` or `wait for named Selected photos`. Existing saved names, values supplied when you run a workflow, and names after `click` keep their literal meaning.
+
 - `wait` pauses for 400 ms. `wait for` looks for a uniquely named accessible control for about four seconds. `expect` checks once.
-- `click Reports` looks up the control again before the click. Consecutive conditions and the next action must match the same active window. These checks use accessibility data. If the app or desktop does not expose a matching control, replay pauses.
+- `click Reports` looks up the control again before the click. Consecutive conditions and the next action must match the same active window. A search that times out or stops early can’t establish a unique match. If the search can’t finish, try narrowing the view in the app before running the workflow again.
 - Clicks, typing, most keyboard shortcuts, recording and copying screen regions require approval even if you’ve reduced prompts for model actions. Press Escape or Stop to interrupt. A failed check skips the remaining steps. Completed steps stay in effect.
 - The limited local mode for niri and Sway does not support workflows.
 
@@ -54,7 +77,7 @@ Opensky stores names and step templates as plain text in `workflows.json` in its
 
 | Type | Result |
 | --- | --- |
-| `open browser` · `open chrome` · `open files` | Launch the configured browser, Chrome or the file manager. Linux uses Chromium for `open chrome`. |
+| `open browser` · `open chrome` · `open files` | Launch the configured browser, Chrome or the file manager. On Windows, Opensky checks Chrome’s standard system and per-user install folders. Linux uses Chromium for `open chrome`. |
 | `open calculator` · `open calendar` · `open notes` | Open the corresponding app if installed. See the [Mac and Windows list](../app/commands.js) or [Linux list](../app/linux.js). |
 | `open safari` · `open finder` · `open up the calculator app` | Common names such as Safari, Finder, File Explorer, Google Chrome and System Settings map to the entries above. `open up` and a trailing `app` are optional. |
 | `open edge` · `open word` · `open excel` · `open vs code` | On Windows, Opensky looks in the standard install folders for Edge, Office 16 or Microsoft 365, and VS Code. |
@@ -106,7 +129,9 @@ On Mac and Windows, Opensky has its own blue pointer. It shows where Opensky is 
 - **Buttons it can press directly** don’t involve your mouse at all.
 - **Other clicks and scrolling** borrow your mouse for a few hundredths of a second, then put it back. If you’re holding a mouse button, Opensky waits up to 5 seconds for you to let go, then pauses.
 - **A request to hover** moves your real pointer and leaves it there, because a menu closes when the pointer leaves.
-- **Typing pauses Opensky.** So does opening the bar. If you click another window before Opensky types, it stops instead of typing there.
+- **Typing in another app** can continue during a voice request. Opensky can read, point or press a visible button directly. If it needs the keyboard or would have to move your mouse, it pauses. Opening the bar during work also pauses it.
+
+**Using two screens.** Place the editor in the middle of the display you want Opensky to work on. In **Settings → More → Screen to share until you quit**, choose that display. Leave the editor visible, click into your notes on the other screen and ask “Click the Play button”. Opensky checks the button and its window again before pressing it. If it needs focus, click the editor and choose **Carry on**. The setting also controls screenshots, live sharing and recordings. Changing it stops the current session. The next launch starts on the main screen.
 
 To stop, press or say **Stop**, or press <kbd>Esc</kbd>.
 
@@ -125,7 +150,7 @@ On Linux, Opensky drives your real pointer, so moving the mouse pauses it. If it
 | Type | Result |
 | --- | --- |
 | `label Look here` | Show a temporary overlay. The text after `label` is literal. |
-| `screenshot` · `take a screenshot` | Copy a primary-screen image to the clipboard, replacing the previous contents. |
+| `screenshot` · `take a screenshot` | Copy an image of the shared screen to the clipboard, replacing the previous contents. |
 | `record 3` | Save a silent WebM to Movies or Videos. Choose 1–15 seconds. |
 
 If input goes to the wrong window, use **Stop**, refocus the app and try a single shortcut. Open **Settings → Access** and press **Test everything**. On Windows, keep the target at normal privileges. On Linux, check [desktop tools and Hyprland bindings](linux.md).
@@ -134,7 +159,7 @@ If input goes to the wrong window, use **Stop**, refocus the app and try a singl
 
 ## Choose a control by number
 
-Try this in a window with several buttons on your primary display. Type the commands or say them. Stop a live conversation first. Typed commands work without a model.
+Try this in a window with several buttons on your shared display. Type the commands or say them. Stop a live conversation first. Typed commands work without a model.
 
 1. Enter `show numbers`. Opensky numbers up to 48 named controls in the active window for 20 seconds. It skips ambiguous targets and badges that would overlap.
 2. Enter `click 2` or say “click number two”. Check the number, name and picture in the question. Press or say **Allow**, or use the keys shown there. **Cancel** dismisses it.
@@ -148,13 +173,15 @@ Numbering uses the [same desktop support as local pointing](#how-opensky-checks-
 
 Open a window with a visible Search button and type **point to the Search button**. If Opensky finds a single matching control and can verify its location, it marks it locally. An exact match also works with local Whisper on supported connections. If the lookup fails, your configured model can still receive a screenshot to help locate it. Use **Stop** first to end any live stream.
 
+Pointing and workflows can search past the first 64 controls on Mac and X11 or 96 on Windows. They check for duplicates throughout the supported controls in the window. A partial list can’t establish that a name is unique. Workflows always stay local.
+
 With **Language** set to Automatic or Chinese, try **指出静音按钮** for a button named **静音**, or **指出靜音按鈕** for **靜音**. The name must match the button's accessibility label. If the local lookup fails, Ollama and Studio can return coordinates for a marker. Opensky rejects click instructions from these models for a pointing request.
 
 - **Mac** uses Accessibility. Make sure Opensky is enabled in **Privacy & Security → Accessibility**.
 - **Windows** uses the built-in Windows PowerShell and UI Automation. Restricted systems, elevated windows and slow applications can prevent a match.
 - **Linux** uses AT-SPI on X11 at normal display scaling. It needs system Python 3 with the D-Bus and Xlib modules. On Debian or Ubuntu the packages are `python3-dbus` and `python3-xlib`. Hyprland keeps the existing screenshot and pointer path.
 
-When the model targets the center of a supported button in the active window, Opensky can invoke the button directly. By default it asks for approval first. The pointer stays where you left it. Changing windows or moving a control can cancel the action. This does not let Opensky drive an unrelated app in the background.
+When the model targets the center of a supported button, Opensky can press it directly without moving your pointer. Your usual approval rules apply. A covered button, a different window or a changed label can cancel the action. An app may open another window when its button is pressed.
 
 ### Reviewing an action
 
@@ -165,5 +192,9 @@ When Opensky asks, check the app and exactly what it will click, type or send. *
 Numbered selections always ask. Switching to another AI changes **Never** back to **Only when it matters**. Opensky still checks the target and pauses if you take control or an action has no visible effect.
 
 After an input that should affect the screen, Opensky checks for a visible response. For a click with coordinates it checks the area around the click, so an animation elsewhere doesn't count as feedback. If that area stays the same after a second sample, Opensky skips dependent steps and asks the model to inspect the new image. The click may have worked elsewhere on the screen. A changed image alone cannot prove that a payment, save or other operation succeeded. Check the result in the app.
+
+For a single click, Opensky also checks whether a checkbox or switch toggled, a tab or radio button is selected, or a submenu opened or closed. This works when the app reports a clear state before the click. If the app can’t confirm the expected result afterward, Opensky stops. **Look again** lets you check the result without repeating the click.
+
+When a sequence opens a Mac app or directly launches a known Windows executable, Opensky waits for that app to come forward before continuing. For folders, system links and launchers that can hand off to another program, Opensky keeps using the window and screen checks.
 
 **Settings → More → Share button names** is optional. It can help distinguish similar targets. Check [what gets shared](../SECURITY.md#active-window-controls) before turning it on.

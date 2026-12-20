@@ -1,5 +1,60 @@
-// Answers the bar's request to share the screen. Only the main screen is ever
-// shared. If it can't be told apart from another one, nothing is.
+// A screen choice lasts until quit. Keep it separate from saved preferences:
+// the same display ID on another day can mean a different screen.
+const missing = "Choose a screen in Settings → More.";
+class WorkScreen {
+  constructor(screen) {
+    this.screen = screen;
+  }
+  all() {
+    return this.screen.getAllDisplays?.() ?? [];
+  }
+  options() {
+    const displays = this.all();
+    if (displays.length < 2 && this.id == null) return [];
+    const main = this.screen.getPrimaryDisplay().id;
+    return displays
+      .filter((d) => this.unique(d.id, displays))
+      .map(({ id, label, bounds }) => ({
+        id,
+        main: id === main,
+        label,
+        width: bounds.width,
+        height: bounds.height,
+        selected: !this.disconnected && id === (this.id ?? main),
+      }))
+      .sort((a, b) => Number(b.main) - Number(a.main));
+  }
+  unique(id, displays = this.all()) {
+    if (!Number.isSafeInteger(id) || id === -1 || id === -10) return;
+    const matches = displays.filter((d) => d.id === id);
+    if (matches.length === 1) return matches[0];
+  }
+  choose(id) {
+    if (!this.options().some((d) => d.id === id)) throw Error(missing);
+    this.id = this.all().length > 1 ? id : undefined;
+    this.disconnected = false;
+  }
+  removed(id) {
+    // Even if the OS reuses the ID, don't share a replacement unasked.
+    if (this.id != null && this.id === id) this.disconnected = true;
+  }
+  display() {
+    if (this.id == null) return this.screen.getPrimaryDisplay();
+    const found = this.unique(this.id);
+    if (!found || this.disconnected) throw Error(missing);
+    return found;
+  }
+  source(sources, number) {
+    const { id } = this.display();
+    if (id !== this.screen.getPrimaryDisplay().id) {
+      const matches = sources.filter((s) => s.display_id === String(id));
+      return matches.length === 1 ? matches[0] : null;
+    }
+    if (sources.length === 1 && !sources[0].display_id && this.all().length > 1)
+      return null;
+    return primarySource(sources, id, number);
+  }
+}
 
 // Electron names the display of each screen, except on Windows when it
 // captures without DirectX. There `screen:<number>:0` carries the number
@@ -8,7 +63,7 @@ function primarySource(sources, id, number) {
   const only = (list) => (list.length === 1 ? list[0] : null);
   const named = sources.filter((s) => s.display_id === String(id));
   if (named.length) return only(named);
-  if (sources.length <= 1) return only(sources);
+  if (sources.length <= 1) return sources[0]?.display_id ? null : only(sources);
   if (!number || sources.some((s) => s.display_id)) return null;
   const main = number();
   if (!Number.isSafeInteger(main)) return null;
@@ -36,4 +91,4 @@ function createShare(find) {
   };
 }
 
-module.exports = { createShare, primarySource };
+module.exports = { createShare, primarySource, WorkScreen };

@@ -27,13 +27,13 @@
 
 ## Download
 
-[Opensky 0.9.3](https://github.com/saadkamal/opensky/releases/tag/v0.9.3) · [SHA-256 checksums](https://github.com/saadkamal/opensky/releases/download/v0.9.3/SHA256SUMS) · [Build from source](#build-from-source)
+[Opensky 0.9.7](https://github.com/saadkamal/opensky/releases/tag/v0.9.7) · [SHA-256 checksums](https://github.com/saadkamal/opensky/releases/download/v0.9.7/SHA256SUMS) · [Build from source](#build-from-source)
 
 | Desktop               | Download                                                                                                                                                                                                                       | First launch                                                                                                             |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| macOS · Apple Silicon | [**Mac installer (.dmg)**](https://github.com/saadkamal/opensky/releases/download/v0.9.3/Opensky-0.9.3-mac-arm64.dmg) · [ZIP](https://github.com/saadkamal/opensky/releases/download/v0.9.3/Opensky-0.9.3-mac-arm64.zip)       | Open the DMG and drag Opensky to Applications.                                                                           |
-| Windows · x64         | [**Windows installer (.exe)**](https://github.com/saadkamal/opensky/releases/download/v0.9.3/Opensky-0.9.3-win-x64-Setup.exe) · [ZIP](https://github.com/saadkamal/opensky/releases/download/v0.9.3/Opensky-0.9.3-win-x64.zip) | Run Setup. For the ZIP, extract the whole folder and open `Opensky.exe`.                                                 |
-| Linux · x64           | [**AppImage**](https://github.com/saadkamal/opensky/releases/download/v0.9.3/Opensky-0.9.3-linux-x64.AppImage) · [tar.gz](https://github.com/saadkamal/opensky/releases/download/v0.9.3/Opensky-0.9.3-linux-x64.tar.gz)        | Install the [desktop tools](docs/linux.md) and make the AppImage executable. For tar.gz, extract it and run `./opensky`. |
+| macOS · Apple Silicon | [**Mac installer (.dmg)**](https://github.com/saadkamal/opensky/releases/download/v0.9.7/Opensky-0.9.7-mac-arm64.dmg) · [ZIP](https://github.com/saadkamal/opensky/releases/download/v0.9.7/Opensky-0.9.7-mac-arm64.zip)       | Open the DMG and drag Opensky to Applications.                                                                           |
+| Windows · x64         | [**Windows installer (.exe)**](https://github.com/saadkamal/opensky/releases/download/v0.9.7/Opensky-0.9.7-win-x64-Setup.exe) · [ZIP](https://github.com/saadkamal/opensky/releases/download/v0.9.7/Opensky-0.9.7-win-x64.zip) | Run Setup. For the ZIP, extract the whole folder and open `Opensky.exe`.                                                 |
+| Linux · x64           | [**AppImage**](https://github.com/saadkamal/opensky/releases/download/v0.9.7/Opensky-0.9.7-linux-x64.AppImage) · [tar.gz](https://github.com/saadkamal/opensky/releases/download/v0.9.7/Opensky-0.9.7-linux-x64.tar.gz)        | Install the [desktop tools](docs/linux.md) and make the AppImage executable. For tar.gz, extract it and run `./opensky`. |
 
 **The Mac and Windows downloads are signed.** Apple also notarized the Mac app and disk image.
 
@@ -76,12 +76,14 @@ Open Opensky and follow setup. It tries your microphone, helps you choose an AI,
 
 Press <kbd>Ctrl</kbd> + <kbd>Space</kbd> (<kbd>⌃</kbd> <kbd>Space</kbd> on a Mac) or choose **Ask Opensky** from the menu bar or tray. It starts listening, so just talk. Or type, and it stops listening. Drag the bar to move it. Point at it to see the settings button. If another app already uses the shortcut, press a new one under **Settings → Shortcut**.
 
+On Mac and Windows, choose **Settings → More → Screen to share until you quit** to use a second display. You can [keep typing in another app](docs/commands.md#your-mouse-and-opensky) while Opensky reads the screen or presses a supported button.
+
 To have Opensky ready when you sign in, turn on **Settings → Open at login**. It starts quietly and waits for the shortcut. Starting at login doesn’t turn on the microphone or screen sharing, and Opensky doesn’t listen until you open the bar. To close it completely, choose **Quit Opensky** in the menu bar or tray.
 
 To open Opensky from a fully closed state, use an OS launcher shortcut. On Windows and Mac, the Start menu or Applications folder already has Opensky; pin it or make a desktop shortcut if you want one. On Linux, see [launcher shortcuts](docs/linux.md#4-open-opensky-from-a-launcher). The Omarchy binding below runs `opensky` too.
 
 > [!IMPORTANT]
-> Press or say **Stop** to end what Opensky is doing. **A live conversation shares your mic and primary screen with that company, even when you’re silent.** Opensky listens as soon as you open the bar, and stops when you hide it. On Mac and Windows, your speech is turned into text on your computer. A live conversation waits for you to press the microphone, unless you turn on **Settings → Voice → Start listening when Opensky opens**. Close private windows and watch each action. [What leaves your computer?](SECURITY.md)
+> Press or say **Stop** to end what Opensky is doing. **A live conversation shares your mic and the selected screen with that company, even when you’re silent.** Opensky listens as soon as you open the bar, and stops when you hide it. On Mac and Windows, your speech is turned into text on your computer. A live conversation waits for you to press the microphone, unless you turn on **Settings → Voice → Start listening when Opensky opens**. Close private windows and watch each action. [What leaves your computer?](SECURITY.md)
 
 Where global shortcuts work, press <kbd>Esc</kbd> during a task to stop. Press it again within a second to hide the bar. On Hyprland, use the [stop shortcut](packaging/omarchy/opensky.lua) or run `opensky --stop`.
 
@@ -92,6 +94,10 @@ Where global shortcuts work, press <kbd>Esc</kbd> during a task to stop. Press i
 **Prefer to choose by number?** On Mac, Windows or X11, type `show numbers` to label the controls in the active window. If the one you want has a 2 beside it, type `click 2` and check the preview before approving. [Choose a control by number](docs/commands.md#choose-a-control-by-number)
 
 **Doing the same thing every day?** [Save a workflow](docs/commands.md#save-and-replay-a-workflow) to repeat a short sequence of local commands. For example, save the steps for searching a page, then tell Opensky what to find each time.
+
+**Working with a small button?** On supported connections, your AI can ask for a close-up. Opensky checks the same spot again before clicking. In a saved workflow, try `expect selected Page 1` before `click Next` to keep a second run from skipping a page.
+
+**Want to fill a web form by name?** Type `open browser https://example.org/` to try a [separate browser window](docs/browser.md). You choose the site and approve each click or replacement. These typed commands work without an AI. To see how we test for wrong clicks and missed stops, see the [desktop benchmarks](docs/desktop-benchmarks.md).
 
 **Want to use your mouse while it works?** Go ahead. On Mac and Windows, Opensky shows its own blue pointer, and moving your mouse doesn’t stop it. Typing does, and so does **Stop**. [How it shares the mouse](docs/commands.md#your-mouse-and-opensky)
 
@@ -235,7 +241,7 @@ Choose an AI in setup, or change it later under **Settings → Your AI**. The on
 
 | In setup | How it works | What you need |
 | --- | --- | --- |
-| Use ChatGPT | On Mac and Windows, speech becomes text on your computer by default, and simple navigation stays there. Other requests send the text and a screenshot. If [speech to text is off](#who-hears-my-voice), as it is at first on Linux, ChatGPT gets your voice clip instead. | A ChatGPT account. Opensky gets OpenAI’s sign-in program for you if you don’t have Codex. |
+| Use ChatGPT | On Mac and Windows, speech becomes text on your computer by default, and exact navigation and screenshot commands stay there. Other requests send the text and a screenshot. If [speech to text is off](#who-hears-my-voice), as it is at first on Linux, ChatGPT gets your voice clip instead. | A ChatGPT account. Opensky gets OpenAI’s sign-in program for you if you don’t have Codex. |
 | Keep it on this Mac or this PC | Qwen3-VL 2B and speech recognition both run on your computer. | A 1.9 GB download, once. Mac and Windows. |
 | API key · OpenAI | Sends text and a screenshot on demand, with storage turned off. Starts with `gpt-6.1-terra`. **Live conversation** uses `gpt-realtime-2.1`. | [OpenAI API key](https://platform.openai.com/api-keys). Billed separately from ChatGPT. |
 | API key · Google | Starts with Gemini 4 Live, which streams your voice and screen while you talk. Turn off **Live conversation** to send text and a screenshot on demand with `gemini-4-neon`. | [Google Gemini API key](https://aistudio.google.com/apikey) |
@@ -250,7 +256,7 @@ On Linux, the app doesn’t include speech recognition yet. [Add Whisper](docs/l
 <details>
 <summary>Signing in, changing models and tuning voice speed</summary>
 
-- **ChatGPT.** Press **Use ChatGPT** and sign in. If you already use Codex, Opensky uses that sign-in. On supported models such as [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra), **Settings → Your AI → Speed → Fast** also shortens the pause that ends a command from 360 to 260 ms. It uses more of your plan. A failed request never switches you to API billing.
+- **ChatGPT.** Press **Use ChatGPT** and sign in. If you already use Codex, Opensky uses that sign-in. On supported models such as [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra), **Settings → Your AI → Speed → Fast** shortens the pause before sending a direct voice clip from 1.2 to 0.9 seconds. It uses more of your plan. A failed request never switches you to API billing.
 - **Another model.** Open **Settings → Your AI**. Opensky suggests a few, and **More models** lists the rest that can see pictures.
 - **Live conversation.** Turn it on under **Settings → Your AI**. Your voice and screen go to that company until you stop, and it costs more. **Stop** ends both. Replies appear as text in the bar.
 - **Your own server.** For a server on this computer, use an address like `http://127.0.0.1:8080/v1`. Addresses on your home network also work without encryption. Elsewhere, use `https://`. Opensky asks the server which models it has and tests a few with a tiny picture. If yours isn’t listed, type its name. [What the server receives and how to set an environment key](SECURITY.md#custom-gateways).

@@ -187,12 +187,12 @@ for (const Client of [LocalVision, Vercel, CustomGateway]) {
       assert.deepEqual(heard, []);
       input(20, true);
       assert(signals[0].aborted);
-      input(44);
+      input(59);
       await tick();
       assert.deepEqual(log, []);
       input(1);
       await tick();
-      assert.deepEqual(log, ["bar hidden", "Transcribing locally…"]);
+      assert.deepEqual(log, ["Transcribing locally…"]);
       assert.deepEqual(heard, [words]);
       assert.deepEqual(actions, []);
       assert.deepEqual(errors, []);
@@ -244,7 +244,29 @@ test("a slow transcript never runs a command while the speaker goes on", async (
   assert.deepEqual(actions, []);
 });
 
-test("a short noise in a pause neither ends nor prolongs it", async () => {
+test("a short voice onset at the end of a pause can continue after a quiet block", async () => {
+  for (const onset of [1, 2, 3]) {
+    const { client, input, signals } = setup(LocalVision, (n) =>
+      n === 1 ? "Type the words" : "Type the words sample text",
+    );
+    const heard = [];
+    client.workflow = async (text) => void heard.push(text);
+    input(60 - onset);
+    await tick();
+    input(onset, true);
+    input(1);
+    await tick();
+    assert.deepEqual(heard, []);
+    input(10, true);
+    input(60);
+    await tick();
+    assert(signals[0].aborted);
+    assert.deepEqual(heard, ["Type the words sample text"]);
+    client.close();
+  }
+});
+
+test("a short noise in the middle of a pause neither ends nor prolongs it", async () => {
   const { client, input, signals } = setup(LocalVision, (n) =>
     n === 1 ? "Scroll" : "Scroll up",
   );
@@ -253,7 +275,7 @@ test("a short noise in a pause neither ends nor prolongs it", async () => {
   input(30);
   await tick();
   input(2, true);
-  input(12);
+  input(27);
   await tick();
   assert.deepEqual(heard, []);
   input(1);

@@ -22,13 +22,13 @@
 
 ## Aflaaie
 
-[Opensky 0.9.3](https://github.com/saadkamal/opensky/releases/tag/v0.9.3) · [SHA-256](https://github.com/saadkamal/opensky/releases/download/v0.9.3/SHA256SUMS) · [Linux / Omarchy](../linux.md)
+[Opensky 0.9.7](https://github.com/saadkamal/opensky/releases/tag/v0.9.7) · [SHA-256](https://github.com/saadkamal/opensky/releases/download/v0.9.7/SHA256SUMS) · [Linux / Omarchy](../linux.md)
 
 | Bedryfstelsel | Aflaaie | Installasie |
 | --- | --- | --- |
-| macOS · Apple Silicon · 0.9.3 | [**DMG**](https://github.com/saadkamal/opensky/releases/download/v0.9.3/Opensky-0.9.3-mac-arm64.dmg) · [ZIP](https://github.com/saadkamal/opensky/releases/download/v0.9.3/Opensky-0.9.3-mac-arm64.zip) | Maak die DMG oop en sleep Opensky na **Applications**. |
-| Windows · x64 · 0.9.3 | [**EXE**](https://github.com/saadkamal/opensky/releases/download/v0.9.3/Opensky-0.9.3-win-x64-Setup.exe) · [ZIP](https://github.com/saadkamal/opensky/releases/download/v0.9.3/Opensky-0.9.3-win-x64.zip) | Voer `Setup.exe` uit. Pak die hele gids uit as jy die ZIP kies en open dan `Opensky.exe`. |
-| Linux · x64 · 0.9.3 | [**AppImage**](https://github.com/saadkamal/opensky/releases/download/v0.9.3/Opensky-0.9.3-linux-x64.AppImage) · [**tar.gz**](https://github.com/saadkamal/opensky/releases/download/v0.9.3/Opensky-0.9.3-linux-x64.tar.gz) | Installeer die [lessenaargereedskap](../linux.md), pak die argief uit en voer `./opensky` uit. Vir die AppImage (`chmod +x Opensky-0.9.3-linux-x64.AppImage && ./Opensky-0.9.3-linux-x64.AppImage`). |
+| macOS · Apple Silicon · 0.9.7 | [**DMG**](https://github.com/saadkamal/opensky/releases/download/v0.9.7/Opensky-0.9.7-mac-arm64.dmg) · [ZIP](https://github.com/saadkamal/opensky/releases/download/v0.9.7/Opensky-0.9.7-mac-arm64.zip) | Maak die DMG oop en sleep Opensky na **Applications**. |
+| Windows · x64 · 0.9.7 | [**EXE**](https://github.com/saadkamal/opensky/releases/download/v0.9.7/Opensky-0.9.7-win-x64-Setup.exe) · [ZIP](https://github.com/saadkamal/opensky/releases/download/v0.9.7/Opensky-0.9.7-win-x64.zip) | Voer `Setup.exe` uit. Pak die hele gids uit as jy die ZIP kies en open dan `Opensky.exe`. |
+| Linux · x64 · 0.9.7 | [**AppImage**](https://github.com/saadkamal/opensky/releases/download/v0.9.7/Opensky-0.9.7-linux-x64.AppImage) · [**tar.gz**](https://github.com/saadkamal/opensky/releases/download/v0.9.7/Opensky-0.9.7-linux-x64.tar.gz) | Installeer die [lessenaargereedskap](../linux.md), pak die argief uit en voer `./opensky` uit. Vir die AppImage (`chmod +x Opensky-0.9.7-linux-x64.AppImage && ./Opensky-0.9.7-linux-x64.AppImage`). |
 
 Die Mac- en Windows-aflaaie is onderteken. Apple het die Mac-app en die skyfbeeld genotariseer. Vir X11 is `xdotool` nodig. Volg die Hyprland-gids om die balk op Omarchy te laat sweef en kortpaaie te stel. Gebruik net een aktiewe skerm met Hyprland.
 

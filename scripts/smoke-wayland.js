@@ -87,9 +87,19 @@ app
               "Could you run workflow badge?",
               "list workflows",
               "delete workflow badge",
+              "open browser https://library.invalid/",
+              "browser type Search = sample",
+              "browser click Find",
+              "close browser",
             ]) {
               await run('hint = ""; refresh()');
-              await command({ sender: bar.webContents }, input);
+              await command(
+                {
+                  sender: bar.webContents,
+                  senderFrame: bar.webContents.mainFrame,
+                },
+                input,
+              );
               assert.equal(
                 await run("input.placeholder"),
                 "Try scroll, screenshot, open or label.",

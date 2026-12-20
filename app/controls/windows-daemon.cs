@@ -14,7 +14,8 @@ using System.Windows.Forms;
 
 public sealed class Request {
   public int id, maxSide;
-  public bool full;
+  public bool full, named;
+  public System.Drawing.Point? at;
   public string method, window, value, format;
   public ControlInfo control;
   public Rectangle? region;
@@ -159,13 +160,13 @@ public sealed partial class ActiveWindow {
     if (r.method == "snapshot" || r.method == "matches" || r.method == "checkTarget")
       for (int i = 0; i < 2 && GetForegroundWindow() == IntPtr.Zero; i++)
         System.Threading.Thread.Sleep(15);
-    var view = new ActiveWindow(parent);
+    var view = r.at.HasValue ? new ActiveWindow(parent, r.at.Value.X, r.at.Value.Y) : new ActiveWindow(parent);
     if (r.method == "snapshot") {
       if (!r.full) view.budget = 40;
-      view.Walk();
+      view.Walk(r.named);
       var screen = Screen.FromHandle(view.handle);
       if (!view.Active()) return null;
-      return new { view.window, view.controls, partial = view.Done(), monitor = MonitorInfo(screen, screen.Bounds) };
+      return new { view.window, view.controls, partial = view.Done(), view.truncated, monitor = MonitorInfo(screen, screen.Bounds) };
     }
     if (view.window != r.window) return false;
     if (r.method == "sendInput") return view.Send(r.events);

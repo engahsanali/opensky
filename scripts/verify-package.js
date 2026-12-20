@@ -40,6 +40,12 @@ module.exports = async ({
   );
   if (buildTool)
     throw Error("Unexpected build dependency in app: " + buildTool);
+  if (
+    electronPlatformName === "darwin" &&
+    (!entries.includes("/assets/icon.png") ||
+      !existsSync(join(root, "icon.icns")))
+  )
+    throw Error("The Mac app needs the Dock and Finder icons.");
   for (const file of [
     "/app/bar-bounds.js",
     "/app/gateway-url.js",

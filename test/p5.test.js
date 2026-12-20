@@ -235,7 +235,7 @@ test("400 ms for a complete instruction and no early endpoint for thinking pause
     push(speech, 1);
     assert.equal(ends, tail ? 0 : 1, tail);
     if (tail) {
-      push(speech, 24);
+      push(speech, 39);
       assert.equal(ends, 0, tail);
       push(speech, 1);
       assert.equal(ends, 1);
@@ -254,7 +254,7 @@ test("a resumed sentence discards the candidate before the adaptive boundary", a
   push(speech, 19);
   await tick();
   push(speech, 6, true);
-  push(speech, 44);
+  push(speech, 59);
   assert.equal(ends, 0);
   push(speech, 1);
   assert.equal(ends, 1);
@@ -303,7 +303,7 @@ test("voice interruption holds input, ignores coughs, stops or redirects with ch
     const input = ledger.wait().then(() => (passed = true));
     await tick();
     assert.equal(passed, false);
-    push(client.speech, 45);
+    push(client.speech, 60);
     await tick();
     assert.equal(decision, expected, text);
     await input;
@@ -391,7 +391,7 @@ test("Codex prefetch stays local and a cough preserves the active server turn", 
   push(client.speech, 40, true);
   assert.equal(samples, 2);
   assert.equal(paused, true);
-  push(client.speech, 45);
+  push(client.speech, 60);
   await tick();
   assert.equal(paused, false);
   assert.equal(client.current.id, "original");
@@ -406,7 +406,7 @@ test("empty desktop transcript keeps the full pause", async () => {
   speech.useLocalTranscription(async () => "");
   speech.decodeAt = 13;
   push(speech, 20, true);
-  push(speech, 44);
+  push(speech, 59);
   await tick();
   assert.equal(ends, 0);
   push(speech, 1);

@@ -58,7 +58,8 @@ function macAdapter() {
 class Access {
   // `keys` is a second line for asking where keys go. Looking at the buttons
   // can take a while, and neither question may cancel the other.
-  constructor(adapter, limit, keys) {
+  constructor(adapter, limit, keys, namedLimit) {
+    this.namedLimit = namedLimit;
     this.adapter = adapter;
     this.limit = limit;
     this.keys = keys;
@@ -85,9 +86,12 @@ class Access {
     this.pending?.abort();
     const controller = (this.pending = new AbortController());
     const { signal } = controller;
+    const walk = method === "snapshot" && target.named === true && !target.at;
     const timer = setTimeout(
       () => controller.abort(),
-      this.limit ?? (method === "snapshot" ? 310 : 520),
+      (walk ? this.namedLimit : undefined) ??
+        this.limit ??
+        (method === "snapshot" ? 310 : 520),
     );
     try {
       const result = await this.adapter[method]({ ...target, signal });
@@ -105,12 +109,21 @@ function platformAccess() {
   switch (process.platform) {
     case "darwin":
       return new Access(macAdapter(), undefined, new Access(macAdapter(), 600));
-    case "win32":
+    case "win32": {
+      const { createAdapter, createKeys } = require("./windows");
+      const reader = createKeys();
       return new Access(
-        require("./windows"),
+        createAdapter(undefined, {
+          reader,
+          names: createKeys(undefined, 30_000),
+        }),
         2000,
-        new Access(require("./windows").createKeys(), 2000),
+        new Access(reader, 2000),
+        // One initial compiler startup plus a complete read-only UIA walk.
+        // Presses, point probes and keyboard checks keep the shorter limit.
+        4800,
       );
+    }
     case "linux":
       return new Access(
         require("./linux"),

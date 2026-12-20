@@ -998,3 +998,29 @@ test("only unique, confident, whole lines can refine a label", () => {
   assert.deepEqual(link(copy), { x: 150, y: 200 });
   assert.equal(link([...copy, ...copyLink]), null);
 });
+
+test("Gemini pairs a single tool with the exact screen and refuses parallel input", async (t) => {
+  for (const multiple of [false, true]) {
+    const sent = [];
+    const frames = [blue, red];
+    const { bot, actions, errors } = setup(t, "gemini", {
+      frame: async () => frames.shift(),
+      observe: async () => "",
+      bind: (frame) => async (steps) => {
+        sent.push({ frame, steps });
+      },
+    });
+    const ws = await start(bot);
+    await bot.ask("show me");
+    ws.message({
+      toolCall: {
+        functionCalls: multiple ? [call, { ...call, id: "two" }] : [call],
+      },
+    });
+    await flush();
+    assert.deepEqual(actions, []);
+    assert.deepEqual(sent, multiple ? [] : [{ frame: blue, steps: label }]);
+    if (multiple) assert.match(errors[0], /new screen/);
+    else assert.deepEqual(errors, []);
+  }
+});

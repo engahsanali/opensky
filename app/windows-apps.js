@@ -7,6 +7,7 @@ const office = (exe) => [
   "Microsoft Office/root/Office16/" + exe,
   "Microsoft Office/Office16/" + exe,
 ];
+const chrome = "Google/Chrome/Application/chrome.exe";
 const apps = {
   chrome: {
     label: "Google Chrome",
@@ -36,6 +37,7 @@ const apps = {
     label: "Windows PowerShell",
     system: "System32/WindowsPowerShell/v1.0/powershell.exe",
   },
+
   edge: {
     label: "Microsoft Edge",
     paths: ["Microsoft/Edge/Application/msedge.exe"],
@@ -157,6 +159,7 @@ function createAppResolver({
   scan = env === process.env ? discover : async () => [],
   now = Date.now,
   ttl = 60000,
+  allowPath = true,
 } = {}) {
   let cache,
     expires = 0;
@@ -259,7 +262,7 @@ function createAppResolver({
         throw Error("Could not check whether " + app.label + " is installed.");
       }
     }
-    if (absolute(env.SystemRoot)) {
+    if (allowPath && absolute(env.SystemRoot)) {
       const file = unique(
         (env.PATH || "").split(";").map((root) => fileAt(root, exe)),
       );
@@ -272,11 +275,16 @@ function createAppResolver({
   return { resolve, invalidate };
 }
 const resolver = createAppResolver();
+const chromeResolver = createAppResolver({ allowPath: false });
 async function openWindowsApp(name, { run = spawn, ...options } = {}) {
   if (!Object.hasOwn(apps, name)) throw Error("Unsupported app");
   const app = apps[name];
   const { file, args } = await (
-    Object.keys(options).length ? createAppResolver(options) : resolver
+    Object.keys(options).length
+      ? createAppResolver({ ...options, allowPath: name !== "chrome" })
+      : name === "chrome"
+        ? chromeResolver
+        : resolver
   ).resolve(name);
   try {
     const child = run(file, args, {
@@ -286,6 +294,8 @@ async function openWindowsApp(name, { run = spawn, ...options } = {}) {
     });
     await once(child, "spawn");
     child.unref();
+    // Store apps use Explorer to launch. It isn't the app that should get input.
+    if (!app.id) return path.basename(file);
   } catch {
     // A spawn error can contain the user's full installation path.
     throw Error("Could not open " + app.label + ".");

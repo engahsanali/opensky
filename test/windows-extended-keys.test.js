@@ -27,6 +27,23 @@ const events = () =>
     .splice(0)
     .map((b) => ({ vk: b.readUInt16LE(8), flags: b.readUInt32LE(12) }));
 
+test("a failed key release still lets every modifier up once", (t) => {
+  const keys = [];
+  t.mock.method(driver, "key", (code, down) => {
+    keys.push([code, down]);
+    if (!down && code !== 17) throw Error("Cannot release " + code);
+  });
+  assert.throws(() => driver.press("ctrl+shift+a"), /Cannot release 65/);
+  assert.deepEqual(keys, [
+    [17, true],
+    [16, true],
+    [65, true],
+    [65, false],
+    [16, false],
+    [17, false],
+  ]);
+});
+
 test("Windows marks navigation keys as extended so Shift survives Num Lock", () => {
   driver.press("shift+home");
   assert.deepEqual(events(), [

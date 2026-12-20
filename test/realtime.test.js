@@ -341,3 +341,45 @@ test("Realtime connection failures use fixed messages without upstream text", ()
     }
   }
 });
+
+test("Realtime validates the completed response before spending one screen", async () => {
+  const sent = [];
+  const { client, ws, acted } = setup({
+    bind: (frame) => async (steps) => sent.push({ frame, steps }),
+  });
+  ws.open();
+  await client.ask("move down");
+  const metadata = { turn: "1" };
+  const response = { metadata, status: "completed", id: "r1" };
+  const steps = [{ action: "scroll", dy: 200 }];
+  const call = {
+    type: "function_call",
+    status: "completed",
+    name: "desktop",
+    call_id: "a",
+    arguments: JSON.stringify({ steps }),
+  };
+  await client.receive({ type: "response.created", response });
+  await client.receive({
+    type: "response.output_item.done",
+    response_id: "r1",
+    item: call,
+  });
+  assert.deepEqual(sent, []);
+  await assert.rejects(
+    client.receive({
+      type: "response.done",
+      response: { ...response, output: [call, { ...call, call_id: "b" }] },
+    }),
+    /new screen/,
+  );
+  assert.deepEqual(sent, []);
+  await client.ask("move down");
+  await client.receive({
+    type: "response.done",
+    response: { metadata: { turn: "2" }, status: "completed", output: [call] },
+  });
+  assert.deepEqual(acted, []);
+  assert.deepEqual(sent, [{ frame: "data:image/jpeg;base64,AA==", steps }]);
+  client.close();
+});

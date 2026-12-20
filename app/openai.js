@@ -1,6 +1,6 @@
 const { WhisperGateway } = require("./vercel");
 const { events } = require("./chat-stream");
-const { tool } = require("./commands");
+const { desktopTool } = require("./zoom");
 
 // OpenAI's current models only call tools through the Responses API. The rest
 // of a request is the same as for the other services, so translate both ways.
@@ -79,7 +79,7 @@ class OpenAI extends WhisperGateway {
   static label = "OpenAI";
   static endpoint = "https://api.openai.com/v1/responses";
   payload(messages, dialogue) {
-    const { name, description, parameters } = this.desktopTool || tool;
+    const { name, description, parameters } = desktopTool(this);
     const policy = require("./profiles").executionProfile(
       this.profile,
       this.reasoningContext,

@@ -91,15 +91,20 @@ function semantic(control) {
   }
   return { enabled, focused: control.focused === true, actions, sensitive };
 }
-function controlMap(snapshot, bounds, task = "") {
+function controlMap(snapshot, bounds, named = false) {
+  const task = typeof named === "string" ? named : "";
+  named = named === true;
   const items = [];
   if (
     typeof snapshot?.window !== "string" ||
     !snapshot.window ||
-    !Array.isArray(snapshot.controls)
+    !Array.isArray(snapshot.controls) ||
+    (named && (snapshot.truncated || snapshot.controls.length > 512))
   )
     return items;
-  for (const control of snapshot.controls) {
+  // Keep the other controls for the overlap check, even on a name search.
+  const controls = named ? snapshot.controls : snapshot.controls.slice(0, 128);
+  for (const control of controls) {
     if (
       !roles.has(control?.role) ||
       typeof control.id !== "string" ||

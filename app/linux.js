@@ -198,12 +198,15 @@ function linux(env = process.env, exec = run) {
     },
     async click(_, button, count) {
       supported();
+      // Ctrl and Shift may still be down after keyboard approval. Let xdotool
+      // clear them for each input, including wheel events and plain text.
       if (hypr) {
         for (let i = 0; i < count; i++)
           await exec("wlrctl", ["pointer", "click", button]);
       } else
         await exec("xdotool", [
           "click",
+          "--clearmodifiers",
           "--repeat",
           String(count),
           button === "right" ? "3" : "1",
@@ -217,6 +220,7 @@ function linux(env = process.env, exec = run) {
       else
         await exec("xdotool", [
           "click",
+          "--clearmodifiers",
           "--repeat",
           String(Math.abs(steps)),
           "--delay",
@@ -259,7 +263,7 @@ function linux(env = process.env, exec = run) {
       else
         await exec(
           "xdotool",
-          ["type", "--delay", "0", "--file", "-"],
+          ["type", "--clearmodifiers", "--delay", "0", "--file", "-"],
           text,
           signal,
         );

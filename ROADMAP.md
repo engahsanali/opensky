@@ -6,7 +6,15 @@ Until 31 December 2026, we’re focusing on fixing bugs instead of adding new fe
 
 The [latest release](https://github.com/saadkamal/opensky/releases/latest) tells you what you can download. A change merged into `main` can still be waiting for a release. Follow [#144](https://github.com/saadkamal/opensky/issues/144) for progress and to discuss priorities.
 
-## Now · 0.9.3 and reliability
+## Now · 0.9.7 and reliability
+
+[Opensky 0.9.7](https://github.com/saadkamal/opensky/releases/tag/v0.9.7) can check which tab is selected before a saved workflow clicks **Next**. A model needs a fresh screen before a second click and can request a close-up of small controls on supported connections. You can also [work in a separate browser window](docs/browser.md). Our [desktop checks](docs/desktop-benchmarks.md) now score what the test app received and where it finished.
+
+[Opensky 0.9.6](https://github.com/saadkamal/opensky/releases/tag/v0.9.6) checks for duplicate control names beyond the first group of buttons. Where an app reports a checkbox or tab’s state, Opensky checks the result of a click before continuing. It also checks which app came forward after a supported Mac or Windows launch.
+
+[Opensky 0.9.5](https://github.com/saadkamal/opensky/releases/tag/v0.9.5) gives you more time to finish speaking and keeps Stop within reach while Opensky turns speech into text. You can skip practice with the keyboard and cancel or resume a local model download.
+
+[Opensky 0.9.4](https://github.com/saadkamal/opensky/releases/tag/v0.9.4) restores the Mac Dock icon and lets you choose a display on Mac and Windows. You can keep typing in one app while Opensky checks a visible button in another. This release also fixes interruptions, setup and update checks.
 
 [Opensky 0.9.3](https://github.com/saadkamal/opensky/releases/tag/v0.9.3) repairs ChatGPT setup, catches refused keys, and fixes missed shortcuts and stuck update checks. It also addresses false pauses on Windows and the sharing check on GNOME.
 
@@ -27,7 +35,7 @@ We still need a Windows 11 result with Smart App Control enabled. The issues bel
 
 ## Next · Close the gaps
 
-- **App launching.** Check Chrome on both system and per-user Windows installs, including the missing-app case in [#28](https://github.com/saadkamal/opensky/issues/28). Coordinate with the existing contributor before writing code.
+- **App launching.** Confirm that [opening Chrome](https://github.com/saadkamal/opensky/issues/28) works on both system and per-user Windows installs with Chrome off PATH. Check the missing-app message too.
 - **Linux.** Verify that sharing ends on Stop on [GNOME Wayland](https://github.com/saadkamal/opensky/issues/55). Check the [four experimental commands](docs/linux.md#niri-and-sway) on one display on [niri or Sway](https://github.com/saadkamal/opensky/issues/85).
 - **Regression tests.** In [#149](https://github.com/saadkamal/opensky/issues/149), show that replaying a workflow after a manual page change cannot click Next twice. In [#45](https://github.com/saadkamal/opensky/issues/45), start with a simulated desktop that changes focus during approval.
 

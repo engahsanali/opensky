@@ -219,10 +219,11 @@ async function inspectServer(address, key, request = fetch, name = "") {
       throw new Refused("No answer from this address.");
     },
   );
-  const ids = (Array.isArray(list?.data) ? list.data : [])
+  const listed = (Array.isArray(list?.data) ? list.data : [])
     .map((m) => m?.id)
     .filter((id) => typeof id === "string" && modelId.test(id))
     .filter((id) => !unlikely(id));
+  const ids = [...new Set(listed)];
   if (!ids.length)
     throw new Refused(
       "This server didn’t list any models. Load one, or type its name.",

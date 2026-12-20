@@ -28,9 +28,9 @@ function noTranscript(client) {
   client.done(client.tr?.(message) ?? message);
 }
 // How long somebody can think in the middle of a sentence, in 20 ms blocks.
-// Only local speech can wait this long, because it knows the words by then and
-// doesn't keep a finished command waiting.
-const thinkingBlocks = 45;
+// Leave room to finish a sentence. Known commands can take the shorter path.
+const thinkingBlocks = 60;
+const onsetBlocks = 4;
 function incomplete(text) {
   return (
     !text.trim() ||
@@ -90,8 +90,9 @@ function voiceSpeech(client, submit) {
 class Speech {
   constructor(start, submit, prepare, rate = 24000) {
     this.rate = rate;
-    // The shortest pause that can end a request.
-    this.pauseBlocks = 18;
+    // With direct audio there are no words yet to tell if this is a whole
+    // command. Only a known local shortcut can take the shorter path.
+    this.pauseBlocks = thinkingBlocks;
     this.prepare = prepare;
     this.start = start;
     this.submit = submit;
@@ -203,9 +204,9 @@ class Speech {
     this.pending = null;
     const audio = wave(Buffer.concat(this.parts), this.rate);
     this.reset();
-    // The bar leaves the picture only now. Until here it shows that Opensky is
-    // still listening, with Stop in reach.
-    if (!command) this.prepare?.();
+    // Local transcription may still be running and may never need a picture.
+    // Leave Stop in reach until the request actually asks for the screen.
+    if (!this.recognize) this.prepare?.();
     this.submit(audio, pending);
   }
   reset() {
@@ -227,7 +228,7 @@ class Speech {
     if (!this.active) {
       if (this.parts.length > 14) this.parts.shift();
       this.loud = loud ? this.loud + 1 : 0;
-      if (this.loud >= 4) {
+      if (this.loud >= onsetBlocks) {
         const prefix = this.parts;
         this.start();
         this.parts = prefix;
@@ -238,9 +239,15 @@ class Speech {
       this.loud = loud ? this.loud + 1 : 0;
       if (this.prefetch && ++this.prefetchBlocks % 18 === 0 && this.quiet < 13)
         this.prefetch();
-      // Later in a pause, a short noise isn't the speaker going on. In case it
-      // was a word after all, the whole clip is transcribed again at the end.
-      const talking = loud && (this.quiet < this.pauseBlocks || this.loud >= 4);
+      const limit = this.recognize ? thinkingBlocks : this.pauseBlocks;
+      // Ignore brief noises in the middle of a pause. Near the end there
+      // isn't time to distinguish a noise from the start of the next word,
+      // so give the speaker the full pause again.
+      const talking =
+        loud &&
+        (this.quiet < this.pauseBlocks ||
+          this.loud >= onsetBlocks ||
+          this.quiet >= limit - onsetBlocks);
       if (talking) this.discardTranscript();
       else if (loud && this.pending) this.pending.stale = true;
       if (!loud) this.discardPartial();
@@ -271,7 +278,6 @@ class Speech {
         this.attempts++;
         this.hear(false);
       }
-      const limit = this.recognize ? thinkingBlocks : this.pauseBlocks;
       if ((!loud && this.quiet >= limit) || this.parts.length >= 1500)
         this.end();
       else if (this.recognize) this.decide();

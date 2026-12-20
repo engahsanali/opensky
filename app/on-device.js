@@ -69,7 +69,6 @@ class OnDevice {
     Object.assign(this, { folder, changed, request, memory });
     this.server = server || new ModelServer(programs, folder);
     this.phase = "idle";
-    this.done = this.have();
   }
   file(name) {
     return path.join(this.folder, name);
@@ -81,15 +80,21 @@ class OnDevice {
       return 0;
     }
   }
-  have() {
-    return model.files.reduce(
-      (sum, { name }) => sum + (this.size(name) || this.size(name + ".part")),
-      0,
-    );
-  }
   // A finished download was checked before it got its final name.
+  saved() {
+    let finished = 0,
+      partial = 0;
+    for (const { name, size } of model.files) {
+      if (this.size(name) === size) finished += size;
+      else {
+        const bytes = this.size(name + ".part");
+        if (bytes <= size) partial += bytes;
+      }
+    }
+    return { finished, done: finished + partial };
+  }
   complete() {
-    return model.files.every(({ name, size }) => this.size(name) === size);
+    return this.saved().finished === total;
   }
   free() {
     let dir = this.folder;
@@ -103,16 +108,20 @@ class OnDevice {
     }
   }
   state() {
-    const ready = this.complete();
+    const { finished, done } = this.saved();
+    const ready = finished === total;
+    // Retain the original installation headroom. A partial file may still
+    // fail verification or need a fresh transfer, so give it no credit here.
+    const storage = Math.ceil((needs.storage * 1e9 - finished) / 1e8) / 10;
     return {
       supported: this.server.available(),
       // Sold as 8 GB, reported as slightly less or more.
       memory: Math.round(this.memory / 2 ** 30),
       storage: this.free(),
-      needs,
+      needs: { ...needs, storage },
       have: ready || !!this.job,
       state: ready ? "ready" : this.phase === "ready" ? "idle" : this.phase,
-      done: ready ? total : this.done,
+      done: this.job ? this.done : done,
       total,
     };
   }
@@ -121,7 +130,10 @@ class OnDevice {
     this.changed(this.state());
   }
   download() {
-    if (this.job || this.complete()) return;
+    if (this.job) return;
+    const { finished, done } = this.saved();
+    if (finished === total) return;
+    this.done = done;
     const controller = (this.controller = new AbortController());
     this.phase = "getting";
     let last = 0;
@@ -148,10 +160,8 @@ class OnDevice {
     })()
       .then(
         () => "ready",
-        (error) => {
-          this.done = this.have();
-          return error.kind === "cancelled" ? "idle" : error.kind || "failed";
-        },
+        (error) =>
+          error.kind === "cancelled" ? "idle" : error.kind || "failed",
       )
       .then((phase) => {
         this.job = null;
@@ -161,6 +171,7 @@ class OnDevice {
   }
   cancel() {
     this.controller?.abort();
+    return this.job;
   }
   async start() {
     if (!this.server.available())

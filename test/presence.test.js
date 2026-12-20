@@ -80,6 +80,135 @@ test("the menu opens next to its icon and stays on that screen", () => {
   );
   assert(above.y + size.height <= 852 - 10);
 });
+function loadPresence(electron, platform) {
+  const file = require.resolve("../app/presence");
+  const load = createRequire(file);
+  const module = { exports: {} };
+  compileFunction(
+    readFileSync(file, "utf8"),
+    ["require", "module", "process", "__dirname"],
+    { filename: file },
+  )(
+    (name) => (name === "electron" ? electron : load(name)),
+    module,
+    { platform, execPath: "Opensky.exe" },
+    path.dirname(file),
+  );
+  return module.exports.Presence;
+}
+
+test("the tray replaces a destroyed popup and ignores its late load", () => {
+  const WindowsPresence = loadPresence(
+    { app: new EventEmitter(), ipcMain: new EventEmitter() },
+    "win32",
+  );
+  const presence = new WindowsPresence({
+    state: () => ({ tr, keys: [], busy: true }),
+  });
+  const menus = [];
+  const sent = [];
+  presence.createMenu = () => {
+    const menu = {
+      isDestroyed: () => menu.destroyed,
+      isVisible() {
+        if (menu.destroyed) throw Error("Object has been destroyed");
+        return menu.visible;
+      },
+      hide: () => (menu.visible = false),
+      webContents: Object.assign(new EventEmitter(), {
+        isLoading: () => menus.length === 1,
+        send: (channel, data) => sent.push([menu, channel, data.items[0].id]),
+      }),
+    };
+    presence.menu = menu;
+    menus.push(menu);
+  };
+  presence.popup();
+  menus[0].destroyed = true;
+  presence.popup();
+  menus[0].webContents.emit("did-finish-load");
+  assert.equal(menus.length, 2);
+  assert.deepEqual(sent, [[menus[1], "menu:items", "stop"]]);
+  menus[1].visible = true;
+  presence.popup();
+  assert.equal(menus[1].visible, false);
+  assert.equal(menus.length, 2);
+});
+
+test("a Mac started as an accessory gets the full app icon and a working Dock menu", async () => {
+  const app = new EventEmitter();
+  let policy = "accessory",
+    icon,
+    menu;
+  app.setActivationPolicy = (value) => (policy = value);
+  app.dock = {
+    isVisible: () => policy === "regular",
+    setIcon: (image) => (icon = image),
+    setMenu: (items) => (menu = items),
+    hide: () => (policy = "accessory"),
+    show: async () => {},
+  };
+  const MacPresence = loadPresence(
+    {
+      app,
+      ipcMain: new EventEmitter(),
+      Menu: { buildFromTemplate: (items) => items },
+      nativeImage: {
+        createFromPath: (file) => ({
+          file,
+          resize: () => ({}),
+          isEmpty: () => false,
+        }),
+      },
+      Tray: class extends EventEmitter {
+        setToolTip() {}
+        destroy() {}
+      },
+    },
+    "darwin",
+  );
+  const chosen = [];
+  const presence = new MacPresence({
+    state: () => ({ tr, keys: [] }),
+    choose: (id) => chosen.push(id),
+    tr,
+  });
+  await presence.apply("both");
+  assert.equal(app.dock.isVisible(), true);
+  assert.equal(path.basename(icon.file), "icon.png");
+  assert.ok(presence.tray);
+  menu[0].click();
+  assert.deepEqual(chosen, ["show"]);
+  await presence.apply("bar");
+  assert.equal(app.dock.isVisible(), false);
+  icon = undefined;
+  await presence.apply("dock");
+  assert.equal(app.dock.isVisible(), true);
+  assert.equal(path.basename(icon.file), "icon.png");
+  assert.ok(!presence.tray);
+  // A failed Dock-only transition must leave a way to reach the app.
+  await presence.apply("bar");
+  app.setActivationPolicy = () => {
+    throw Error("Unavailable");
+  };
+  app.dock.show = async () => {
+    throw Error("Unavailable");
+  };
+  await presence.apply("dock");
+  assert.ok(presence.tray);
+  const opening = Promise.withResolvers();
+  app.dock.show = async () => {
+    await opening.promise;
+    policy = "regular";
+  };
+  const pending = presence.apply("dock");
+  await presence.apply("bar");
+  opening.resolve();
+  await pending;
+  assert.equal(app.dock.isVisible(), false);
+  assert.ok(presence.tray);
+});
+
 test("the hidden window behind the Windows taskbar button lets Opensky quit", () => {
   const app = new EventEmitter();
   const windows = [];
@@ -96,21 +225,9 @@ test("the hidden window behind the Windows taskbar button lets Opensky quit", ()
       isDestroyed = () => false;
     },
   };
-  const file = require.resolve("../app/presence");
-  const load = createRequire(file);
-  const module = { exports: {} };
-  compileFunction(
-    readFileSync(file, "utf8"),
-    ["require", "module", "process", "__dirname"],
-    { filename: file },
-  )(
-    (name) => (name === "electron" ? electron : load(name)),
-    module,
-    { platform: "win32", execPath: "Opensky.exe" },
-    path.dirname(file),
-  );
+  const WindowsPresence = loadPresence(electron, "win32");
   const chosen = [];
-  new module.exports.Presence({
+  new WindowsPresence({
     state: () => ({}),
     choose: (id) => chosen.push(id),
     open() {},

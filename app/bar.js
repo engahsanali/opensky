@@ -1,6 +1,8 @@
 const $ = (id) => document.getElementById(id);
 const input = $("prompt");
 const panel = $("bar");
+let practice = "";
+const lastBarButton = () => ($("go").hidden ? $("gear") : $("go"));
 const wave = new Wave($("wave"));
 $("go").append(draw("mic"));
 $("stop").append(draw("stop"));
@@ -341,9 +343,9 @@ function reset() {
   if (!["idle", "done", "paused"].includes(mode)) show("idle");
   refresh();
 }
-async function startVoice(automatic) {
+async function startVoice(automatic, trialId) {
   const v = version;
-  const session = await sky.invoke("voice", automatic);
+  const session = await sky.invoke("voice", automatic, trialId);
   if (v !== version || !session) return;
   voice = true;
   show("listening");
@@ -416,13 +418,13 @@ let starting;
 // Stop clears the bar before a startup error shows. Only a new message or
 // request may replace that error.
 let startErrorTimer;
-async function beginVoice(automatic = false) {
+async function beginVoice(automatic = false, trialId) {
   if (starting === version) return;
   clearTimeout(startErrorTimer);
   if ($("sheet").dataset.kind === "offer") closeSheet();
   const requested = (starting = version);
   try {
-    await startVoice(automatic);
+    await startVoice(automatic, trialId);
   } catch (e) {
     // Stop can close the AudioContext while addModule is still loading.
     // A cancelled start must never shut down the next recording.
@@ -478,6 +480,24 @@ $("stop").onclick = () => sky.send("stop");
 $("carry").onclick = () => sky.send("next", "carry");
 document.onkeydown = (e) => {
   if (e.isComposing) return;
+  // The practice buttons are in a separate window. Cross over only at
+  // the ends of the idle bar, leaving the usual Tab order intact inside it.
+  if (
+    practice &&
+    e.key === "Tab" &&
+    !e.ctrlKey &&
+    !e.altKey &&
+    !e.metaKey &&
+    mode === "idle" &&
+    !voice &&
+    !busy &&
+    $("settings").hidden &&
+    $("sheet").hidden &&
+    e.target === (e.shiftKey ? input : lastBarButton())
+  ) {
+    e.preventDefault();
+    return sky.send("next", e.shiftKey ? "practice:last" : "practice");
+  }
   if (e.key !== "Escape") return typeInstead(e);
   if (voice) return sky.send("stop");
   if (!$("settings").hidden) settingsBack();
@@ -548,13 +568,19 @@ async function media(kind, arg, fresh = false) {
     return blob.arrayBuffer();
   }
   const { videoWidth: w, videoHeight: h } = video;
-  const c = kind === "crop" ? document.createElement("canvas") : frameCanvas;
-  const r = kind === "crop" ? arg : { x: 0, y: 0, w: 1000, h: 1000 };
-  const scale = kind === "crop" ? 1 : Math.min(1, 1440 / Math.max(w, h));
-  const width = Math.max(1, Math.round(((w * r.w) / 1000) * scale));
-  const height = Math.max(1, Math.round(((h * r.h) / 1000) * scale));
-  if (c.width !== width) c.width = width;
-  if (c.height !== height) c.height = height;
+  if (kind === "zoom") return detailSample(frameCanvas, video, arg);
+  if (kind !== "crop")
+    return drawScreen(
+      frameCanvas,
+      video,
+      { x: 0, y: 0, width: w, height: h },
+      false,
+      (canvas) => encodeFrame(canvas, arg),
+    );
+  const c = document.createElement("canvas");
+  const r = arg;
+  c.width = Math.max(1, Math.round((w * r.w) / 1000));
+  c.height = Math.max(1, Math.round((h * r.h) / 1000));
   c.getContext("2d").drawImage(
     video,
     (w * r.x) / 1000,
@@ -566,10 +592,14 @@ async function media(kind, arg, fresh = false) {
     c.width,
     c.height,
   );
+  return { image: c.toDataURL() };
+}
+function encodeFrame(c, arg) {
+  const { width, height } = c;
   const start = performance.now();
   // Only reuse JPEG encoding after comparing every scaled pixel.
   let pixels;
-  if (kind === "frame" && (arg?.prefetch || arg?.validate)) {
+  if (arg?.prefetch || arg?.validate) {
     pixels = new Uint32Array(
       c.getContext("2d").getImageData(0, 0, width, height).data.buffer,
     );
@@ -587,8 +617,7 @@ async function media(kind, arg, fresh = false) {
         return { image: old.image, encodeMs: performance.now() - start };
     }
   }
-  const image =
-    kind === "crop" ? c.toDataURL() : c.toDataURL("image/jpeg", 0.78);
+  const image = c.toDataURL("image/jpeg", 0.78);
   if (pixels && arg.prefetch)
     prefetched = { id: arg.prefetch, width, pixels, image };
   return { image, encodeMs: performance.now() - start };
@@ -619,8 +648,24 @@ sky.on("ui", async (name, data) => {
     case "open":
       openSettings(data);
       break;
+    case "practice":
+      if (!data) {
+        if ($("live").textContent === practice) announce("");
+        input.removeAttribute("aria-description");
+        practice = "";
+        break;
+      }
+      practice = [
+        data.title,
+        data.text,
+        tr("Press Shift+Tab for {button}.", { button: data.button }),
+      ].join(" ");
+      input.setAttribute("aria-description", practice);
+      announce(practice);
+      break;
     case "focus":
-      if ($("settings").hidden) input.focus();
+      if ($("settings").hidden)
+        (practice && data === "last" ? lastBarButton() : input).focus();
       break;
     case "opened":
       // Opening the bar again starts something new.
@@ -633,7 +678,7 @@ sky.on("ui", async (name, data) => {
       refresh();
       break;
     case "listen":
-      if (!voice) beginVoice();
+      if (!voice) beginVoice(false, data);
       break;
     case "review":
       // The question has its own window, right on top of the bar.
@@ -697,6 +742,7 @@ sky.on("ui", async (name, data) => {
       reset();
       break;
     case "release":
+      // A previous task can finish while the microphone is opening.
       releaseDisplay();
       break;
     case "cancel":
@@ -706,7 +752,8 @@ sky.on("ui", async (name, data) => {
     case "media":
       try {
         const result = await media(data.kind, data.arg, data.fresh);
-        if (data.kind === "record") sky.send("result", data.id, result);
+        if (data.kind === "record" || data.kind === "zoom")
+          sky.send("result", data.id, result);
         else sky.send("result", data.id, result.image, null, result.encodeMs);
       } catch (e) {
         sky.send("result", data.id, null, e.message);

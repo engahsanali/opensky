@@ -57,17 +57,27 @@ class Setup {
   constructor(deps) {
     Object.assign(this, deps);
     this.step = "welcome";
+    this.trialId = 0;
     const on = (name, fn) =>
-      ipcMain.on("setup:" + name, (event, ...args) => {
-        if (this.owns(event)) fn(...args, event);
+      ipcMain.on("setup:" + name, (event, value) => {
+        if (this.owns(event)) fn(value, event);
       });
     on("step", (step) => this.moved(step));
     on("close", () => this.window?.close());
     on("minimize", () => this.window?.minimize());
-    on("coach", (action) => this.send("coach", action));
-    on("guide", (card) => this.guide(card));
+    on("coach", (action, event) => {
+      if (this.step !== "practice" || event.sender !== this.coach?.webContents)
+        return;
+      if (action === "bar" || action === "bar:last") {
+        if (this.coach.isFocused()) this.focusBar(action === "bar:last");
+      } else if (action === "back" || action === "next")
+        this.send("coach", action);
+    });
+    on("guide", (card, event) => {
+      if (event.sender === this.window?.webContents) this.guide(card);
+    });
     on("height", (height) => this.fitCoach(height));
-    on("drag", (event) => this.drag(event));
+    on("drag", (_, event) => this.drag(event));
     on("reveal", () => shell.showItemInFolder(this.bundle()));
     on("later", () => this.endHelper());
   }
@@ -177,18 +187,29 @@ class Setup {
 
   /* Trying the voice. The same speech server and microphone as later, but
      nothing reaches an AI and no words are acted on outside this window. */
-  startTrial() {
-    this.stopTrial();
-    const turn = { controller: new AbortController() };
+  async startTrial(prepare, listen) {
+    if (!this.active || this.step !== "voice" || this.trialController) return;
+    // Closing or leaving must also cancel the wait for the speech server.
+    this.trialController = new AbortController();
+    const { signal } = this.trialController;
+    try {
+      await prepare(signal);
+      if (signal.aborted) return;
+      if (!this.active || this.step !== "voice") return this.stopTrial();
+      this.trial = this.trialSpeech(signal);
+      listen(++this.trialId);
+    } catch (error) {
+      if (signal.aborted) return;
+      this.stopTrial();
+      throw error;
+    }
+  }
+  trialSpeech(signal) {
     const speech = new Speech(
       () => {},
       async (audio, pending) => {
         try {
-          const text = await speech.transcript(
-            audio,
-            turn.controller.signal,
-            pending,
-          );
+          const text = await speech.transcript(audio, signal, pending);
           if (this.trial === speech) this.heard(text);
         } catch {
           if (this.trial === speech) this.send("heard", { failed: true });
@@ -202,8 +223,7 @@ class Setup {
       undefined,
       (text) => this.isScroll(text),
     );
-    speech.turn = turn;
-    this.trial = speech;
+    return speech;
   }
   heard(text) {
     this.send("heard", { text, scroll: !!text && this.isScroll(text) });
@@ -217,10 +237,11 @@ class Setup {
     this.trial?.push(bytes);
   }
   stopTrial() {
+    this.trialController?.abort();
+    this.trialController = null;
     const { trial } = this;
     if (!trial) return;
     this.trial = null;
-    trial.turn.controller.abort();
     trial.reset();
     this.stopListening();
   }
@@ -302,17 +323,31 @@ class Setup {
     });
     const coach = this.coach;
     coach.setAlwaysOnTop(true, "floating");
+    coach.once("closed", () => {
+      if (this.coach === coach) this.endCoach();
+    });
     whenDrawn(coach, () => {
       if (coach.isDestroyed()) return;
       coach.showInactive();
       if (this.active) this.window.hide();
       this.showBar();
+      if (this.card) this.guideBar(this.card);
     });
   }
+  focusCoach(last) {
+    const coach = this.coach;
+    if (!this.active || !coach || coach.isDestroyed() || !coach.isVisible())
+      return;
+    coach.focus();
+    coach.webContents.send("setup", "focus", last);
+  }
   guide(card) {
+    if (this.step !== "practice" || !card) return;
     this.card = card;
-    if (this.coach && !this.coach.isDestroyed())
+    if (this.coach && !this.coach.isDestroyed()) {
       this.coach.webContents.send("setup", "guide", card);
+      if (this.coach.isVisible()) this.guideBar(card);
+    }
   }
   fitCoach(height) {
     if (!this.coach || this.coach.isDestroyed() || !Number.isFinite(height))
@@ -330,6 +365,8 @@ class Setup {
   endCoach() {
     const coach = this.coach;
     this.coach = null;
+    this.card = null;
+    if (coach) this.guideBar(null);
     if (coach && !coach.isDestroyed()) coach.destroy();
     if (coach && this.active) this.returnToWindow();
   }

@@ -87,7 +87,7 @@ test("desktop silence and uncertain results clear the hint without a duplicate d
   ]);
   for (let i = 0; i < 4; i++) {
     push(15, true);
-    push(45);
+    push(60);
     await tick();
   }
   assert.deepEqual(calls, ["auto", "en", "auto", "auto"]);
@@ -104,7 +104,7 @@ test("fast starts decoding at 220 ms but resumed speech cancels the candidate", 
   push(10, true);
   push(20);
   push(10, true);
-  push(44);
+  push(59);
   await tick();
   assert.equal(actions.length, 0);
   assert.equal(calls.length, 1);
@@ -122,7 +122,7 @@ test("uncertain detection and unknown language names never pin a language", asyn
   ]);
   for (let i = 0; i < 3; i++) {
     push(20, true);
-    push(45);
+    push(60);
     await tick();
   }
   assert.deepEqual(calls, ["auto", "auto", "auto"]);

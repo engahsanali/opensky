@@ -595,11 +595,11 @@
 
 <img src="screens/off-server.jpg" width="500" alt="Server not answering" />
 
-### Nothing changed after a click
+### Couldn’t confirm a click
 
 `off-unsure` · Stops instead of clicking twice.
 
-<img src="screens/off-unsure.jpg" width="500" alt="Nothing changed after a click" />
+<img src="screens/off-unsure.jpg" width="500" alt="Couldn’t confirm a click" />
 
 ### Protected window
 

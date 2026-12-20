@@ -296,7 +296,7 @@ test("the bar stays until the speech is submitted, however often the speaker pau
   push(17, 0);
   assert.deepEqual(events, ["start"]);
   push(5, 40);
-  push(17, 0);
+  push(59, 0);
   assert.deepEqual(events, ["start"]);
   push(1, 0);
   assert.deepEqual(events, ["start", "prepare", "submit"]);

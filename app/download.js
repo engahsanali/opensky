@@ -15,6 +15,7 @@ async function download(
   file,
   { signal, progress, request = fetch } = {},
 ) {
+  if (signal?.aborted) throw new DownloadError("cancelled");
   const { url, size, algorithm = "sha256", digest, encoding = "hex" } = item;
   const part = file + ".part";
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -40,11 +41,13 @@ async function download(
     };
     const handle = await fs.promises.open(part, "a");
     try {
+      signal?.throwIfAborted();
       alive();
       const response = await request(url, {
         headers: have ? { Range: `bytes=${have}-` } : {},
         signal: AbortSignal.any([stalled.signal, ...(signal ? [signal] : [])]),
       });
+      signal?.throwIfAborted();
       if (new URL(response.url || url).protocol !== "https:")
         throw new DownloadError("failed");
       if (have && response.status === 200) {
@@ -69,11 +72,18 @@ async function download(
       clearTimeout(timer);
       await handle.close();
     }
+    if (signal?.aborted) throw new DownloadError("cancelled");
     if (have < size) throw new DownloadError("stopped");
-  }
+  } else progress?.(size, size);
   const hash = createHash(algorithm);
-  for await (const chunk of fs.createReadStream(part, { signal }))
-    hash.update(chunk);
+  try {
+    for await (const chunk of fs.createReadStream(part, { signal }))
+      hash.update(chunk);
+  } catch (error) {
+    if (signal?.aborted) throw new DownloadError("cancelled");
+    throw error;
+  }
+  if (signal?.aborted) throw new DownloadError("cancelled");
   if (hash.digest(encoding) !== digest) {
     fs.rmSync(part, { force: true });
     throw new DownloadError("changed");

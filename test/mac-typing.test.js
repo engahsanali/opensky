@@ -43,6 +43,29 @@ const type = (text) => {
   return { parts, events: down.map((e) => e.text) };
 };
 
+test("a failed modifier press releases held keys with their remaining flags", (t) => {
+  const keys = [];
+  t.mock.method(driver, "key", (code, down, flags) => {
+    keys.push([code, down, flags]);
+    if (down && code === 58) throw Error("Cannot press Option");
+    if (!down && code === 56) throw Error("Cannot release Shift");
+  });
+  const command = 1 << 20,
+    shift = 1 << 17,
+    option = 1 << 19;
+  assert.throws(
+    () => driver.press("primary+shift+alt+a"),
+    /Cannot press Option/,
+  );
+  assert.deepEqual(keys, [
+    [55, true, command],
+    [56, true, command | shift],
+    [58, true, command | shift | option],
+    [56, false, command],
+    [55, false, 0],
+  ]);
+});
+
 test("an app that reads one character of each key event gets a whole sum", () => {
   // Calculator does this.
   const calculator = (events) => events.map((text) => [...text][0]).join("");

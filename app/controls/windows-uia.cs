@@ -11,10 +11,11 @@ public sealed class ControlInfo {
   public string id, role, name;
   public bool enabled, focused, sensitive, focusable, writable, invokable, browser;
   public double x, y, width, height;
+  public bool? state;
 
   public bool Same(ControlInfo other) {
     return other != null && enabled == other.enabled && sensitive == other.sensitive && id == other.id && role == other.role && name == other.name &&
-      x == other.x && y == other.y && width == other.width && height == other.height;
+      x == other.x && y == other.y && width == other.width && height == other.height && state == other.state;
   }
 }
 
@@ -46,7 +47,9 @@ public sealed partial class ActiveWindow {
 
   public string window;
   public List<ControlInfo> controls = new List<ControlInfo>();
+  public bool truncated;
   readonly IntPtr handle;
+  readonly Pixel? anchor;
   readonly int owner, self;
   readonly bool browser;
   readonly AutomationElement root;
@@ -65,12 +68,17 @@ public sealed partial class ActiveWindow {
     }
   }
 
-  public ActiveWindow(int self) {
+  public ActiveWindow(int self) : this(self, null) {}
+
+  public ActiveWindow(int self, int x, int y) : this(self, new Pixel { x = x, y = y }) {}
+
+  ActiveWindow(int self, Pixel? point) {
     this.self = self;
     // PER_MONITOR_AWARE_V2 keeps the native hit test in UIA physical pixels.
     if (SetThreadDpiAwarenessContext(new IntPtr(-4)) == IntPtr.Zero)
       throw new InvalidOperationException();
-    handle = GetForegroundWindow();
+    anchor = point;
+    handle = point.HasValue ? GetAncestor(WindowFromPoint(point.Value), 2) : GetForegroundWindow();
     GetWindowThreadProcessId(handle, out owner);
     if (self <= 0 || owner == self || owner <= 0 || !Active()) throw new InvalidOperationException();
     root = AutomationElement.FromHandle(handle);
@@ -90,11 +98,16 @@ public sealed partial class ActiveWindow {
     cache.Add(AutomationElement.IsOffscreenProperty);
     cache.Add(AutomationElement.IsEnabledProperty);
     cache.Add(AutomationElement.BoundingRectangleProperty);
+    cache.Add(AutomationElement.IsTogglePatternAvailableProperty);
   }
 
   public bool Active() {
     int pid;
-    return handle != IntPtr.Zero && GetForegroundWindow() == handle &&
+    var front = GetForegroundWindow();
+    bool visible = anchor.HasValue ?
+      front != IntPtr.Zero && front != handle && GetAncestor(WindowFromPoint(anchor.Value), 2) == handle :
+      front == handle;
+    return handle != IntPtr.Zero && visible &&
       GetWindowThreadProcessId(handle, out pid) != 0 && pid == owner &&
       IsWindowVisible(handle) && IsWindowEnabled(handle) && !IsIconic(handle);
   }
@@ -151,15 +164,36 @@ public sealed partial class ActiveWindow {
     return null;
   }
 
-  AutomationElement Hit(int x, int y) {
+  AutomationElement Hit(int x, int y, AutomationElement expected = null) {
     var hwnd = WindowFromPoint(new Pixel { x = x, y = y });
     if (hwnd == IntPtr.Zero || GetAncestor(hwnd, 2 /* GA_ROOT */) != handle) return null;
     var element = AutomationElement.FromPoint(new Point(x, y));
     // A button's caption or icon can be the deepest element at its center.
     for (int i = 0; i < 4 && element != null; i++) {
+      if (expected != null && Automation.Compare(element, expected)) return element;
       var type = element.Current.ControlType;
       if (type != ControlType.Text && type != ControlType.Image) return element;
       element = walker.GetParent(element);
+    }
+    return null;
+  }
+
+  // Ignore UIA defaults. A missing pattern must never look like "off".
+  static bool? State(AutomationElement element, string role) {
+    if (role == "checkbox" || role == "switch") {
+      var value = element.GetCurrentPropertyValue(TogglePattern.ToggleStateProperty, true);
+      if (value is ToggleState) {
+        if ((ToggleState)value == ToggleState.On) return true;
+        if ((ToggleState)value == ToggleState.Off) return false;
+      }
+    } else if (role == "radio" || role == "tab") {
+      return element.GetCurrentPropertyValue(SelectionItemPattern.IsSelectedProperty, true) as bool?;
+    } else if (role == "menuitem") {
+      var value = element.GetCurrentPropertyValue(ExpandCollapsePattern.ExpandCollapseStateProperty, true);
+      if (value is ExpandCollapseState) {
+        if ((ExpandCollapseState)value == ExpandCollapseState.Expanded) return true;
+        if ((ExpandCollapseState)value == ExpandCollapseState.Collapsed) return false;
+      }
     }
     return null;
   }
@@ -174,7 +208,7 @@ public sealed partial class ActiveWindow {
     bool container = role == "window" || role == "list" || role == "document" ||
       role == "table" || role == "tree" || role == "datagrid";
     if (!container) {
-      var hit = Hit(x, y);
+      var hit = Hit(x, y, element);
       if (hit == null || !Automation.Compare(element, hit)) return null;
     }
     object pattern;
@@ -198,43 +232,37 @@ public sealed partial class ActiveWindow {
       writable = writable, focusable = info.IsKeyboardFocusable, browser = browser,
       invokable = (bool)element.GetCachedPropertyValue(AutomationElement.IsInvokePatternAvailableProperty),
       id = Identity(element, info.ProcessId.ToString()), role = role, name = name,
+      state = State(element, role),
       x = box.X, y = box.Y, width = box.Width, height = box.Height
     };
   }
 
   int budget = 600;
-  bool Done() {
-    return remaining <= 0 || timer.ElapsedMilliseconds >= budget;
+  bool Done() { return truncated; }
+  bool Done(bool named) {
+    // A local name lookup must finish the walk to establish uniqueness.
+    // Keep the ordinary model map small even on a busy desktop.
+    if (remaining <= 0 || timer.ElapsedMilliseconds >= (named ? 3000 : budget) ||
+        (!named && controls.Count >= 96))
+      truncated = true;
+    return truncated;
   }
 
-  static int Score(ControlInfo c) {
-    return (c.focused ? 16 : 0) + (c.enabled && (c.invokable || c.focusable || c.writable) ? 8 : 0)
-      + (c.name.Length > 0 ? 4 : 0) + (c.writable || c.invokable ? 2 : 0);
-  }
+  public void Walk(bool named = false) { Visit(root, 0, named); }
 
-  public void Walk() {
-    var frame = Read(root.GetUpdatedCache(cache));
-    if (frame != null) controls.Add(frame);
-    Visit(root, 0);
-    if (controls.Count > 96) {
-      controls.Sort((a,b) => Score(b).CompareTo(Score(a)));
-      controls.RemoveRange(96, controls.Count - 96);
-      remaining = 0;
-    }
-  }
-
-  void Visit(AutomationElement parent, int depth) {
-    if (depth >= 32 || Done()) return;
+  void Visit(AutomationElement parent, int depth, bool named) {
+    if (Done(named) || (!named && depth >= 32)) return;
     var node = walker.GetFirstChild(parent, cache);
-    while (node != null && !Done()) {
+    if (depth >= 32 && node != null) { truncated = true; return; }
+    while (node != null && !Done(named)) {
       remaining--;
       if (Allowed(node)) {
         var row = Read(node);
         if (row != null) controls.Add(row);
         if (!node.Cached.IsPassword && node.Cached.ControlType != ControlType.Edit &&
-            node.Cached.ControlType != ControlType.ComboBox) Visit(node, depth + 1);
+            node.Cached.ControlType != ControlType.ComboBox) Visit(node, depth + 1, named);
       }
-      if (Done()) return;
+      if (Done(named)) return;
       node = walker.GetNextSibling(node, cache);
     }
   }

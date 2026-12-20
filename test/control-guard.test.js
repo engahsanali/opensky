@@ -495,6 +495,188 @@ test("a fresh patch is checked at the raw click even if the app lacks controls",
   await assert.rejects(guard.recheck(result, click), /changed/);
   assert.deepEqual(events, ["ask"]);
 });
+
+test("control state stays local, even when sharing labels, and a late helper cannot waive it", async () => {
+  const box = { ...button, role: "checkbox", state: false };
+  const { guard } = setup({
+    snapshot: () => view(box),
+    matches: () => "late",
+  });
+  guard.access.focus = async () => ({ window: "private-window" });
+  const shared = await guard.observe("before", true);
+  assert.match(shared, /\["checkbox","Search",500,500\]/);
+  assert.doesNotMatch(shared, /state|true|false|local-only-id/);
+  const before = await guard.before(click, noop);
+  await assert.rejects(guard.recheck(before, click), /target changed/);
+});
+test("a state check needs both the expected result and a visible response", async () => {
+  const box = { ...button, role: "checkbox", state: false };
+  for (const answer of [true, "late", null]) {
+    const { guard } = setup({
+      snapshot: () => view(box),
+      matches: ({ control }) => (control.state ? answer : true),
+      screen: ["before", "before", answer === true ? "before" : "ring"],
+    });
+    await guard.observe("before");
+    const before = await guard.before(click, noop);
+    await guard.recheck(before, click);
+    const said = await guard.after(click, true, {
+      target: before.target,
+      arrived: true,
+    });
+    assert.match(said, /skipped/);
+    assert(guard.unverifiedClick);
+    assert.equal(box.state, false);
+  }
+});
+
+// Only the Windows desktop can give both input counters and the foreground
+// window synchronously. Use the default review level, as for a typed request.
+async function painted(options = {}) {
+  const desk = setup({
+    reviewMode: () => "matters",
+    screen: ["drawing", "before"],
+    ...options,
+  });
+  const { guard } = desk;
+  desk.waits = [];
+  guard.inFront = () => "editor";
+  guard.clicks = () => 0;
+  guard.strokes = () => 0;
+  guard.delay = async (ms) => {
+    desk.waits.push(ms);
+    desk.duringWait?.();
+  };
+  await guard.observe("before");
+  return desk;
+}
+test("a brief Windows repaint can settle before a single verified press", async () => {
+  const desk = await painted();
+  const result = await desk.guard.before(click, noop);
+  assert.equal(result.pressed, true);
+  assert.deepEqual(desk.waits, [100]);
+  assert.deepEqual(desk.events, ["matches", "press"]);
+
+  const stable = await painted({ screen: ["before"] });
+  await stable.guard.before(click, noop);
+  assert.deepEqual(stable.waits, []);
+  assert.deepEqual(stable.events, ["press"]);
+});
+test("a Windows repaint checks the original checkbox before the click and its new state afterward", async () => {
+  for (const outcome of ["toggled", "focus ring", "changed during wait"]) {
+    let checked = false;
+    const states = [];
+    const desk = await painted({
+      snapshot: () => view({ ...button, role: "checkbox", state: checked }),
+      screen: ["drawing", "before", "before", "ring"],
+      matches: ({ control }) => {
+        states.push(control.state);
+        return control.state === checked;
+      },
+    });
+    const { guard } = desk;
+    if (outcome === "changed during wait") {
+      desk.duringWait = () => (checked = true);
+      await assert.rejects(guard.before(click, noop), /target changed/);
+      assert.deepEqual(states, [false]);
+      continue;
+    }
+    const before = await guard.before(click, noop);
+    await guard.recheck(before, click);
+    await before.verify();
+    checked = outcome === "toggled";
+    await guard.after(
+      click,
+      { action: "press", text: "enter" },
+      {
+        target: before.target,
+        arrived: true,
+      },
+    );
+    assert.equal(guard.unverifiedClick, !checked);
+    assert.deepEqual(states, [false, false, true]);
+    assert.deepEqual(desk.waits, [100]);
+  }
+});
+test("a redraw can settle at the last pointer check, only once per click", async () => {
+  const link = () => view({ ...button, role: "link" });
+  for (const earlier of [false, true]) {
+    const desk = await painted({
+      snapshot: link,
+      screen: [...(earlier ? ["drawing"] : []), "before", "drawing", "before"],
+    });
+    const before = await desk.guard.before(click, noop);
+    const checked = desk.guard.recheck(before, click);
+    if (earlier) await assert.rejects(checked, /target changed/);
+    else await checked;
+    assert.deepEqual(desk.waits, [100]);
+    assert.deepEqual(desk.events, ["matches", "matches"]);
+  }
+});
+test("a repaint never allows a changed, ambiguous or interrupted click", async () => {
+  for (const options of [
+    { screen: ["drawing", "different", "before"] },
+    { matches: () => false },
+    { matches: () => "late" },
+    { matches: () => null },
+    { snapshot: () => null },
+    { snapshot: () => view(button, { ...button, id: "other" }) },
+  ]) {
+    const desk = await painted(options);
+    await assert.rejects(
+      desk.guard.before({ ...click, effect: "none" }, noop),
+      /target changed/,
+    );
+    assert(!desk.events.includes("press"));
+    assert(desk.waits.length <= 1);
+  }
+  for (const key of ["clicks", "strokes", "inFront"]) {
+    for (const when of ["missing", "wait", "matches"]) {
+      const change = () => (guard[key] = () => (when === "missing" ? null : 1));
+      const { guard, events } = await painted({
+        matches() {
+          if (when === "matches") change();
+          return true;
+        },
+      });
+      if (when === "missing") change();
+      if (when === "wait") guard.delay = async () => change();
+      await assert.rejects(guard.before(click, noop), /target changed/);
+      assert(!events.includes("press"));
+    }
+  }
+  const stop = await painted();
+  stop.duringWait = () => stop.guard.reset();
+  await assert.rejects(stop.guard.before(click, noop), /aborted/i);
+  assert.deepEqual(stop.events, []);
+});
+test("a repaint does not retry an uncertain activation", async () => {
+  const desk = await painted({ press: () => null });
+  await assert.rejects(desk.guard.before(click, noop), /No second click/);
+  assert.deepEqual(desk.events, ["matches", "press"]);
+});
+test("confirmation after a repaint still guards the last handoff to the desktop", async () => {
+  let sent = 0;
+  const native = await painted({
+    async press({ check }) {
+      native.guard.clicks = () => 1;
+      await check();
+      sent++;
+      return true;
+    },
+  });
+  await assert.rejects(native.guard.before(click, noop), /Paused/);
+  assert.equal(sent, 0);
+
+  const link = await painted({
+    snapshot: () => view({ ...button, role: "link" }),
+  });
+  const before = await link.guard.before(click, noop);
+  await link.guard.recheck(before, click);
+  link.guard.inFront = () => "another window";
+  await assert.rejects(before.verify(), /target changed/);
+});
+
 test("no progress stops a dependent batch and blocks even a slightly shifted repeat of a native press", async () => {
   const { guard, events } = setup();
   await guard.observe("before");

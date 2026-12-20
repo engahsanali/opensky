@@ -9,6 +9,22 @@ const korean = {
   Local: "로컬",
   "One action at a time. Keeps your current connection.":
     "한 번에 한 동작만 합니다. 현재 연결을 유지합니다.",
+  "Replace text in “{name}”?": "“{name}”의 텍스트를 바꿀까요?",
+  "Open a site first. Type “open browser” followed by its https:// address.":
+    "먼저 사이트를 여세요. “open browser” 뒤에 https:// 주소를 입력하세요.",
+  "Keep one matching control in view and check its name.":
+    "이름을 확인하고 일치하는 항목 하나만 화면에 보이게 하세요.",
+  "The page changed. Check the control and try again.":
+    "페이지가 바뀌었습니다. 항목을 확인하고 다시 시도하세요.",
+  "Check the browser command. Use one site and one visible control.":
+    "브라우저 명령을 확인하세요. 한 사이트에서 화면에 보이는 항목 하나만 지정하세요.",
+  "Couldn’t open this page. Check the site’s final https:// address.":
+    "페이지를 열 수 없습니다. 사이트의 최종 https:// 주소를 확인하세요.",
+  "Type browser commands in the bar.":
+    "브라우저 명령은 입력창에 직접 입력하세요.",
+  Cancelled: "취소했습니다",
+  "Paused · Waiting for a new screen.":
+    "일시 정지 · 새 화면을 기다리고 있습니다.",
   "Opensky did the first part, but can’t tell if it’s finished. Check the screen, then ask for the next step.":
     "Opensky가 첫 부분을 했지만 끝났는지 알 수 없습니다. 화면을 확인한 뒤 다음 단계를 요청하세요.",
   "Your voice and screen go to {service} until you stop. This can cost money.":
@@ -123,12 +139,21 @@ const korean = {
   "Continue for now": "일단 계속",
   "Open System Settings": "시스템 설정 열기",
   "Choose a screen": "화면 선택",
+  "Screen to share until you quit": "앱을 종료할 때까지 공유할 화면",
+  "Main screen": "기본 화면",
+  "Screen {number}": "화면 {number}",
+  "Choose a screen in Settings → More.":
+    "설정 → 더 보기에서 화면을 선택하세요.",
+  "Paused · Click the window on the shared screen, then carry on.":
+    "일시 정지 · 공유 화면에서 작업할 창을 클릭한 후 계속하세요.",
   "Open it from the tray": "트레이에서 열기",
   "Other apps already use the usual shortcuts. You can choose your own keys in Settings.":
     "일반적인 단축키는 다른 앱에서 이미 사용 중입니다. 설정에서 원하는 키를 선택할 수 있습니다.",
   "Call it from anywhere": "어디서든 불러오세요",
   "Press {keys} together.": "{keys}를 함께 누르세요.",
   "Try it for real": "직접 해 보세요",
+  "Press Shift+Tab for {button}.":
+    "{button} 버튼으로 이동하려면 Shift+Tab을 누르세요.",
   "Follow the panel on your desktop.": "바탕 화면의 안내 패널을 따라 하세요.",
   "Voice through {service}": "{service} 음성",
   "Voice on {computer}": "{computer}에서 음성 처리",
@@ -162,8 +187,8 @@ const korean = {
   Discard: "그만두기",
   "Ask me again": "다시 물어보기",
   "Did that work?": "제대로 되었나요?",
-  "Opensky clicked, but nothing on screen changed. It stopped so it doesn’t click twice.":
-    "Opensky가 클릭했지만 화면이 바뀌지 않았습니다. 두 번 클릭하지 않도록 멈췄습니다.",
+  "Opensky couldn’t confirm the result. It stopped to avoid a second click.":
+    "Opensky가 결과를 확인하지 못했습니다. 두 번 클릭하지 않도록 멈췄습니다.",
   "Look again": "다시 보기",
   "Getting Opensky {version}": "Opensky {version} 받는 중",
   "It restarts in a few seconds and keeps your settings.":
@@ -793,6 +818,20 @@ const simplifiedChinese = {
   Local: "本地",
   "One action at a time. Keeps your current connection.":
     "每次执行一个操作，保留当前连接。",
+  "Replace text in “{name}”?": "替换“{name}”中的文字？",
+  "Open a site first. Type “open browser” followed by its https:// address.":
+    "请先打开网站。在“open browser”后输入 https:// 地址。",
+  "Keep one matching control in view and check its name.":
+    "请检查名称，并确保画面中只有一个匹配的控件。",
+  "The page changed. Check the control and try again.":
+    "页面已更改。请检查控件后重试。",
+  "Check the browser command. Use one site and one visible control.":
+    "请检查浏览器命令。每次只指定一个网站和一个可见的控件。",
+  "Couldn’t open this page. Check the site’s final https:// address.":
+    "无法打开此页面。请检查网站的最终 https:// 地址。",
+  "Type browser commands in the bar.": "请在输入栏中键入浏览器命令。",
+  Cancelled: "已取消",
+  "Paused · Waiting for a new screen.": "已暂停 · 正在等待新画面。",
   "Opensky did the first part, but can’t tell if it’s finished. Check the screen, then ask for the next step.":
     "Opensky 已完成第一部分，但无法确定是否已全部完成。请查看屏幕，然后提出下一步。",
   "Your voice and screen go to {service} until you stop. This can cost money.":
@@ -885,12 +924,19 @@ const simplifiedChinese = {
   "Continue for now": "暂时继续",
   "Open System Settings": "打开系统设置",
   "Choose a screen": "选择屏幕",
+  "Screen to share until you quit": "退出前要共享的屏幕",
+  "Main screen": "主屏幕",
+  "Screen {number}": "屏幕 {number}",
+  "Choose a screen in Settings → More.": "在设置 → 更多中选择屏幕。",
+  "Paused · Click the window on the shared screen, then carry on.":
+    "已暂停 · 点击共享屏幕上的窗口，然后继续。",
   "Open it from the tray": "从托盘打开",
   "Other apps already use the usual shortcuts. You can choose your own keys in Settings.":
     "常用的快捷键已被其他应用占用。你可以在设置中自选按键。",
   "Call it from anywhere": "随时随地唤出",
   "Press {keys} together.": "同时按下 {keys}。",
   "Try it for real": "实际试一试",
+  "Press Shift+Tab for {button}.": "按 Shift+Tab 移到“{button}”按钮。",
   "Follow the panel on your desktop.": "请按照桌面上的面板操作。",
   "Voice through {service}": "通过 {service} 使用语音",
   "Voice on {computer}": "语音在{computer}上处理",
@@ -923,8 +969,8 @@ const simplifiedChinese = {
   Discard: "放弃",
   "Ask me again": "再问我一次",
   "Did that work?": "成功了吗？",
-  "Opensky clicked, but nothing on screen changed. It stopped so it doesn’t click twice.":
-    "Opensky 已点按，但屏幕没有变化。为避免重复点按，它已停止。",
+  "Opensky couldn’t confirm the result. It stopped to avoid a second click.":
+    "Opensky 无法确认结果。为避免重复点按，它已停止。",
   "Look again": "再看一次",
   "Getting Opensky {version}": "正在下载 Opensky {version}",
   "It restarts in a few seconds and keeps your settings.":
@@ -1582,6 +1628,20 @@ const traditionalChinese = {
   Local: "本機",
   "One action at a time. Keeps your current connection.":
     "每次執行一個動作，保留目前的連線。",
+  "Replace text in “{name}”?": "取代「{name}」中的文字？",
+  "Open a site first. Type “open browser” followed by its https:// address.":
+    "請先開啟網站。在「open browser」後輸入 https:// 網址。",
+  "Keep one matching control in view and check its name.":
+    "請檢查名稱，並確保畫面中只有一個符合的控制項。",
+  "The page changed. Check the control and try again.":
+    "頁面已變更。請檢查控制項後再試一次。",
+  "Check the browser command. Use one site and one visible control.":
+    "請檢查瀏覽器指令。每次只指定一個網站和一個可見的控制項。",
+  "Couldn’t open this page. Check the site’s final https:// address.":
+    "無法開啟此頁面。請檢查網站的最終 https:// 網址。",
+  "Type browser commands in the bar.": "請在輸入列中鍵入瀏覽器指令。",
+  Cancelled: "已取消",
+  "Paused · Waiting for a new screen.": "已暫停 · 正在等候新畫面。",
   "Opensky did the first part, but can’t tell if it’s finished. Check the screen, then ask for the next step.":
     "Opensky 已完成第一部分，但無法確定是否已全部完成。請查看螢幕，然後提出下一步。",
   "Your voice and screen go to {service} until you stop. This can cost money.":
@@ -1674,12 +1734,19 @@ const traditionalChinese = {
   "Continue for now": "暫時繼續",
   "Open System Settings": "開啟系統設定",
   "Choose a screen": "選擇螢幕",
+  "Screen to share until you quit": "結束程式前要分享的螢幕",
+  "Main screen": "主螢幕",
+  "Screen {number}": "螢幕 {number}",
+  "Choose a screen in Settings → More.": "在設定 → 更多中選擇螢幕。",
+  "Paused · Click the window on the shared screen, then carry on.":
+    "已暫停 · 按一下分享螢幕上的視窗，然後繼續。",
   "Open it from the tray": "從系統匣開啟",
   "Other apps already use the usual shortcuts. You can choose your own keys in Settings.":
     "常用的快速鍵已被其他應用程式佔用。你可以在設定中自選按鍵。",
   "Call it from anywhere": "隨時隨地叫出",
   "Press {keys} together.": "同時按下 {keys}。",
   "Try it for real": "實際試一試",
+  "Press Shift+Tab for {button}.": "按 Shift+Tab 移到「{button}」按鈕。",
   "Follow the panel on your desktop.": "請依照桌面上的面板操作。",
   "Voice through {service}": "透過 {service} 使用語音",
   "Voice on {computer}": "語音在{computer}上處理",
@@ -1712,8 +1779,8 @@ const traditionalChinese = {
   Discard: "放棄",
   "Ask me again": "再問我一次",
   "Did that work?": "成功了嗎？",
-  "Opensky clicked, but nothing on screen changed. It stopped so it doesn’t click twice.":
-    "Opensky 已點按，但螢幕沒有變化。為避免重複點按，它已停止。",
+  "Opensky couldn’t confirm the result. It stopped to avoid a second click.":
+    "Opensky 無法確認結果。為避免重複點按，它已停止。",
   "Look again": "再看一次",
   "Getting Opensky {version}": "正在下載 Opensky {version}",
   "It restarts in a few seconds and keeps your settings.":

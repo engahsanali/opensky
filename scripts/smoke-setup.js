@@ -81,6 +81,22 @@ module.exports = async function checkSetup({
     await run('view.querySelector(".foot .rnd").click()');
     await title("Choose your AI");
   }
+  // Simulate progress without ever starting a real model download. Cancel
+  // uses the real setup bridge and reads the idle state from the main process.
+  await run('go("local")');
+  await sees('!$("next").disabled');
+  const cancel = 'view.querySelector(".foot .link")';
+  assert(await run(cancel + ".hidden"));
+  await run(
+    'sky.invoke("onDevice", "check").then(s => download({...s, state:"checking"}))',
+  );
+  await sees(`!${cancel}.hidden && !${cancel}.disabled`);
+  await run(cancel + ".click()");
+  await sees(`${cancel}.hidden && !$("next").disabled`);
+  assert.equal(await run("prefs.configured"), false);
+  await run('view.querySelector(".foot .rnd").click()');
+  await title("Choose your AI");
+
   // A key names its service, and is checked only with that one.
   await run('go("key")');
   const type = (value) =>
@@ -175,15 +191,58 @@ module.exports = async function checkSetup({
     "the first practice request",
   );
   assert(bar.isVisible(), "Practice uses the real bar");
+  const ask = (code) => bar.webContents.executeJavaScript(code, true);
+  const tab = (element, back = false) =>
+    `${element}.focus(); ${element}.dispatchEvent(new KeyboardEvent("keydown", {key:"Tab", shiftKey:${back}, bubbles:true, cancelable:true}))`;
+  await until(
+    () =>
+      ask(
+        'input.getAttribute("aria-description")?.includes("Shift+Tab for Skip")',
+      ),
+    "practice instructions to reach the command input",
+  );
+  // Follow Tab across window boundaries. No desktop keystrokes are sent.
+  await ask(tab('$("gear")'));
+  await until(
+    () => guide('document.activeElement === $("title")'),
+    "the practice heading to receive focus",
+  );
+  await guide(tab('$("row").firstElementChild', true));
+  await until(
+    () => ask('document.hasFocus() && document.activeElement === $("gear")'),
+    "focus to return to Settings",
+  );
+  await ask(tab("input", true));
+  await until(
+    () => guide('document.activeElement?.innerText === "Skip"'),
+    "Skip to receive focus",
+  );
+  await guide("document.activeElement.click()");
+  await until(
+    () => guide('document.body.innerText.includes("make text bigger")'),
+    "Skip to advance without a request",
+  );
+  await guide(tab('$("row").lastElementChild'));
+  await until(
+    () => ask("document.hasFocus() && document.activeElement === input"),
+    "focus to return to the bar",
+  );
   // A finished request moves the practice on. Nothing is sent to an AI here.
   await bar.webContents.executeJavaScript('sky.send("command","label Ready")');
   await until(
-    () => guide('document.body.innerText.includes("Done")'),
+    () =>
+      guide(
+        '$("title").textContent === "There it is" && $("row").lastElementChild.innerText === "Continue"',
+      ),
     "the practice to notice a finished request",
   );
   await run('go("ready")');
   await title("Opensky is ready");
   await until(() => !find("coach"), "the practice panel to close");
+  await until(
+    () => ask('!input.hasAttribute("aria-description")'),
+    "practice hints to clear",
+  );
   // Closing setup here must not start it again next time.
   assert.equal(
     (await run('sky.invoke("settings")')).onboarded,

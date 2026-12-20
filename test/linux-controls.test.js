@@ -110,6 +110,8 @@ def invoke(owner, path, interface, method, signature, args, timeout):
     if method == 'GetChildren':
         if owner == 'org.a11y.atspi.Registry': return [(':1.2', '/other'), ref('/app')]
         assert path not in ('/password', '/inactive', '/hidden', '/editable')
+        if path == '/panel' and scene in ('many', 'cut'):
+            return [ref('/cell' + str(i)) for i in range(65 if scene == 'many' else 257)]
         return list(map(ref, {
             '/app': ['/win', '/inactive'],
             '/win': ['/panel', '/password', '/hidden', '/editable', '/outside', '/sensitive'],
@@ -123,22 +125,30 @@ def invoke(owner, path, interface, method, signature, args, timeout):
         if path == '/hidden': flags &= ~(1 << 25)
         if path == '/editable': flags |= 1 << 7
         if path == '/button' and scene == 'disabled': flags &= ~enabled
+        if path == '/button' and scene == 'checked': flags |= 1 << 4
+        if path == '/button' and scene == 'mixed': return [flags, 1]
         if path == scene: flags |= 1 << 12
         return [flags, 0]
     if method == 'GetRole':
+        if path == '/button' and scene in ('unchecked', 'checked', 'mixed'): return 7
         return {'/win':23, '/inactive':16, '/password':40, '/link':88, '/panel':39}.get(path, 43)
     if method == 'GetExtents':
         assert args == (0,)
         if path == '/win': return (10, 10, 780, 580)
+        if path.startswith('/cell'):
+            n = int(path[5:])
+            return (20 + n % 20 * 30, 20 + n // 20 * 30, 20, 20)
         return ({'/link':180, '/outside':790, '/sensitive':300}.get(path, 31 if scene == 'moved' else 30), 50, 80, 24)
     if method == 'Get':
         if args[1] == 'NActions': return 2 if scene == 'multiple' else 1
         assert args[1] == 'Name'
+        if path.startswith('/cell'): return 'Save' if path in ('/cell0', '/cell64') else 'Other'
         return {'/app':'Opensky' if scene == 'self' else 'Demo', '/link':'Help',
                 '/sensitive':'sk-private', '/button':'Send' if scene == 'renamed' else 'Save'}[path]
     if method == 'GetAccessibleAtPoint':
         if path == '/win': return ref('/panel')
         if path != '/panel': return ('', '/org/a11y/atspi/null')
+        if scene in ('many', 'cut'): return ref('/cell' + str((args[1] // 30 - 1) * 20 + args[0] // 30 - 1))
         if scene == 'overlay': return ref('/overlay')
         return ref('/link' if args[0] == 220 else '/button')
     if method == 'GetName': return 'delete' if scene == 'unsafe' else 'click'
@@ -259,6 +269,25 @@ test(
     scene = "normal";
     assert.equal(await driver.press(target), true);
     assert.deepEqual(calls, ["invoke", "invoke"]);
+    scene = "unchecked";
+    const box = (await driver.snapshot()).controls[0];
+    assert.equal(box.state, false);
+    const checked = { window, control: { ...box, state: true } };
+    assert.equal(await driver.matches(checked), false);
+    scene = "checked";
+    assert.equal(await driver.matches(checked), true);
+    assert.equal(await driver.matches({ window, control: box }), false);
+    scene = "mixed";
+    assert.equal(await driver.matches(checked), false);
+    assert.equal(await driver.matches({ window, control: box }), false);
+    assert.equal((await driver.snapshot()).controls[0].state, undefined);
+    scene = "many";
+    assert.equal((await driver.snapshot()).controls.length, 64);
+    const all = await driver.snapshot({ named: true });
+    assert.equal(all.controls.filter((c) => c.name === "Save").length, 2);
+    assert(!all.truncated);
+    scene = "cut";
+    assert.equal((await driver.snapshot({ named: true })).truncated, true);
     assert.deepEqual(errors, []);
   },
 );

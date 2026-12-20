@@ -47,6 +47,7 @@ function createAdapter(lib) {
   const bind = (prototype) => lib.func(prototype);
   const trusted = bind("bool AXIsProcessTrusted(void)");
   const system = bind("void *AXUIElementCreateSystemWide(void)");
+  const application = bind("void *AXUIElementCreateApplication(int)");
   const getPid = bind("int AXUIElementGetPid(void *, _Out_ int *)");
   const timeout = bind("int AXUIElementSetMessagingTimeout(void *, float)");
   const attribute = bind(
@@ -95,6 +96,25 @@ function createAdapter(lib) {
   }
   function flag(ref) {
     return ref != null && type(ref) === booleanType ? bool(ref) : null;
+  }
+  // Some apps use a number for AXValue. Ordinary buttons, boolean controls
+  // and keyboard focus checks don't need the Core Foundation number API.
+  let numeric;
+  function choice(ref) {
+    if (ref == null) return null;
+    const kind = type(ref);
+    if (kind === booleanType) return bool(ref);
+    if (kind === stringType || kind === valueType) return null;
+    numeric ??= {
+      type: bind("unsigned long CFNumberGetTypeID(void)")(),
+      get: bind("bool CFNumberGetValue(void *, long, void *)"),
+    };
+    if (kind !== numeric.type) return null;
+    const out = new Float64Array(1);
+    // kCFNumberDoubleType. A checkbox can also be mixed.
+    if (!numeric.get(ref, 13, out) || (out[0] !== 0 && out[0] !== 1))
+      return null;
+    return out[0] === 1;
   }
   function pid(el) {
     const out = [0];
@@ -152,7 +172,7 @@ function createAdapter(lib) {
     saved = undefined;
   }
 
-  function run(target, press, signal) {
+  function run(target, press, signal, anchor, named = false) {
     const asking = target === "focus";
     const reading = target === null;
     const fail = reading || asking ? null : false;
@@ -176,7 +196,14 @@ function createAdapter(lib) {
     function copy(fn, el, ...args) {
       check();
       const out = [null];
-      if (fn(el, ...args, out)) return null;
+      const code = fn(el, ...args, out);
+      if (code) {
+        // Unsupported attributes and absent values are normal. A stale
+        // element or failed call could hide another match for the name.
+        if (named && code !== -25205 && code !== -25212)
+          throw Error("Incomplete AX search");
+        return null;
+      }
       return own(out[0]);
     }
     function read(el, ...names) {
@@ -198,20 +225,31 @@ function createAdapter(lib) {
       if (!trusted()) return fail;
       const desktop = own(system());
       function focus() {
-        const app = copy(attribute, desktop, key("AXFocusedApplication"));
+        // The user is in a different app. Resolve the visible window at the
+        // chosen point without raising it or sending a mouse event.
+        let app, background;
+        if (anchor) {
+          const point = copy(hit, desktop, anchor.x, anchor.y);
+          if (!point || timeout(point, 0.04)) return null;
+          background = copy(attribute, point, key("AXWindow")) || point;
+          const id = pid(background);
+          if (id <= 0 || id === process.pid) return null;
+          app = own(application(id));
+        } else app = copy(attribute, desktop, key("AXFocusedApplication"));
         const owner = pid(app);
         // Setting a timeout on the system-wide object changes the entire
         // process. Limit individual application/element calls instead.
         if (owner <= 0 || owner === process.pid || timeout(app, 0.04))
           return null;
-        const [front, hidden, win] = read(
+        const [front, hidden, focused] = read(
           app,
           "AXFrontmost",
           "AXHidden",
           "AXFocusedWindow",
         );
+        const win = background || focused;
         if (
-          flag(front) !== true ||
+          flag(front) !== !anchor ||
           flag(hidden) !== false ||
           pid(win) !== owner ||
           timeout(win, 0.04)
@@ -280,7 +318,12 @@ function createAdapter(lib) {
       }
 
       function inspect(el, enqueue) {
-        if (pid(el) !== owner || timeout(el, 0.04)) return null;
+        const processId = pid(el);
+        if (processId && processId !== owner) return null;
+        if (!processId || timeout(el, 0.04)) {
+          if (named) throw Error("Incomplete AX search");
+          return null;
+        }
         const [kind, sub, hidden, enabled] = read(
           el,
           "AXRole",
@@ -333,7 +376,21 @@ function createAdapter(lib) {
             : subrole === "AXTabButton"
               ? "tab"
               : roles.get(role);
-        return { role: canonical, name, ...box };
+        // AXValue can contain private text. Only ask on these non-editable
+        // roles and never copy a string or an indeterminate value.
+        let state;
+        if (canonical === "menuitem") state = flag(read(el, "AXExpanded")[0]);
+        else if (canonical === "tab") {
+          const [selected, value] = read(el, "AXSelected", "AXValue");
+          state = flag(selected) ?? choice(value);
+        } else if (["checkbox", "radio", "switch"].includes(canonical))
+          state = choice(read(el, "AXValue")[0]);
+        return {
+          role: canonical,
+          name,
+          ...box,
+          ...(state != null && { state }),
+        };
       }
 
       if (!reading) {
@@ -357,6 +414,7 @@ function createAdapter(lib) {
         if (
           !live ||
           !same({ id: control.id, ...live }, control) ||
+          live.state !== target.control.state ||
           !stillFocused()
         )
           return false;
@@ -367,21 +425,32 @@ function createAdapter(lib) {
         return !press || perform(el, action) === 0;
       }
 
+      let truncated = false;
       const queue = [],
         items = [];
       function enqueue(el) {
         const room = 256 - queue.length;
-        if (!room) return;
+        if (!room && !named) return;
+        // Ask for one extra reference to tell a full list from a cut one.
+        // Only the first 256 nodes can ever be inspected.
         const list =
-          copy(children, el, key("AXVisibleChildren"), 0, room) ||
-          copy(children, el, key("AXChildren"), 0, room);
+          copy(children, el, key("AXVisibleChildren"), 0, room + 1) ||
+          copy(children, el, key("AXChildren"), 0, room + 1);
         if (!list || type(list) !== arrayType) return;
+        if (count(list) > room) truncated = true;
         for (let i = 0; i < Math.min(room, count(list)); i++)
           queue.push(at(list, i));
       }
       enqueue(win);
       for (const el of queue) {
-        if (items.length >= 64 || performance.now() > deadline - 30) break;
+        if (named && truncated) break;
+        if (
+          (!named && items.length >= 64) ||
+          performance.now() > deadline - 30
+        ) {
+          truncated = true;
+          break;
+        }
         const data = inspect(el, enqueue);
         if (!data || items.some((item) => equal(item.el, el))) continue;
         const previous =
@@ -399,6 +468,7 @@ function createAdapter(lib) {
       for (const item of items) retain(item.el);
       return {
         window: id,
+        truncated,
         controls: items.map(({ control }) => ({ ...control })),
       };
     } catch {
@@ -409,9 +479,10 @@ function createAdapter(lib) {
     }
   }
   return {
-    snapshot: ({ signal } = {}) => run(null, false, signal),
-    matches: (target) => run(target ?? {}, false, target?.signal),
-    press: (target) => run(target ?? {}, true, target?.signal),
+    snapshot: ({ signal, at, named } = {}) =>
+      run(null, false, signal, at, named),
+    matches: (target) => run(target ?? {}, false, target?.signal, target?.at),
+    press: (target) => run(target ?? {}, true, target?.signal, target?.at),
     focus: ({ signal } = {}) => run("focus", false, signal),
     dispose,
   };

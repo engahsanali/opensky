@@ -30,7 +30,19 @@ module.exports = async function testReplay({ bar, driver, send, check }) {
       if (channel !== "ui" || event !== "media")
         return original.send.apply(this, arguments);
       assert.equal(data.kind, "frame");
-      ipcMain.emit("result", {}, data.id, "synthetic frame " + ++frame);
+      // Neither a second window nor a nested frame can supply an image.
+      ipcMain.emit(
+        "result",
+        { sender: bar.webContents, senderFrame: null },
+        data.id,
+        "untrusted",
+      );
+      ipcMain.emit(
+        "result",
+        { sender: bar.webContents, senderFrame: bar.webContents.mainFrame },
+        data.id,
+        "synthetic frame " + ++frame,
+      );
     };
     // With no other foreground window, Windows can leave the bar focused.
     // Labels still display, but a mixed workflow must stop before any input.

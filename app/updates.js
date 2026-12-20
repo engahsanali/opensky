@@ -201,6 +201,9 @@ class Updates {
     });
     return !!action && accepted === true;
   }
+  canInstall(update) {
+    return this.app.isPackaged && update.automatic && this.installs();
+  }
   // A daily check is quiet: it downloads the update and leaves an offer.
   // Someone who asks while that runs joins it instead of starting another.
   async check(manual = true) {
@@ -220,8 +223,7 @@ class Updates {
       if (this.quiet) {
         if (!update || !this.enabled) return;
         if (!this.ready) {
-          if (!update.automatic || !this.installs())
-            return this.propose(update);
+          if (!this.canInstall(update)) return this.propose(update);
           await this.download(update);
           if (this.quiet && !this.enabled) return;
           this.ready = update;
@@ -241,10 +243,7 @@ class Updates {
         return;
       }
       if (!this.ready) {
-        const canInstall =
-          this.app.isPackaged &&
-          update.automatic &&
-          (this.platform !== "linux" || !!process.env.APPIMAGE);
+        const canInstall = this.canInstall(update);
         const accept = await this.confirm(
           this.tr("Opensky {version} is available", {
             version: update.version,

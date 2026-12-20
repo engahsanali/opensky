@@ -7,13 +7,8 @@ const { createInterface } = require("node:readline");
 const { homedir, tmpdir } = require("node:os");
 const { join, dirname, delimiter, relative } = require("node:path");
 const { existsSync, realpathSync } = require("node:fs");
-const {
-  tool,
-  validate,
-  maxSteps,
-  navigation,
-  LocalCommands,
-} = require("./commands");
+const { validate, maxSteps, navigation, LocalCommands } = require("./commands");
+const { View, desktopTool } = require("./zoom");
 const { complete } = require("./complete");
 const { ready, useWhisper } = require("./local-services");
 const { instructions } = require("./realtime");
@@ -254,8 +249,9 @@ class Subscription {
     this.tier = model.tiers.find(
       (t) => t.id === (this.profile === "fast" ? "priority" : this.speed),
     )?.id;
-    if (this.tier) this.speech.pauseBlocks = 13;
+    if (this.tier && !this.localVoice) this.speech.pauseBlocks = 45;
     this.selected?.(model.id);
+    const tool = desktopTool(this);
     const { thread } = await this.server.request("thread/start", {
       model: model.id,
       modelProvider: "openai",
@@ -272,8 +268,8 @@ class Subscription {
         {
           type: "function",
           name: tool.name,
-          description: (this.desktopTool || tool).description,
-          inputSchema: (this.desktopTool || tool).parameters,
+          description: tool.description,
+          inputSchema: tool.parameters,
         },
       ],
     });
@@ -329,7 +325,9 @@ class Subscription {
         if (!this.closed && g === this.generation) this.done(result);
         return;
       }
-      if (navigation(step)) {
+      // Only an exact built-in screenshot command matches here. Keep both the
+      // transcript and the image local, with the usual clipboard review.
+      if (navigation(step) || step?.action === "copy_region") {
         const result = await this.act(validate([step]), true);
         if (this.closed || g !== this.generation) return;
         this.shortcuts.completed(step);
@@ -343,11 +341,11 @@ class Subscription {
       audio = null;
     }
     this.status("Looking…");
-    const url = await this.frame();
+    const view = new View(this);
+    const shot = await view.read(() => !this.closed && g === this.generation);
     if (this.closed || g !== this.generation) return;
+    const { image: url, hint } = shot;
     this.status("Thinking…");
-    const hint = this.observe && (await this.observe(url));
-    if (this.closed || g !== this.generation) return;
     const input = [
       { type: "image", url },
       ...(hint ? [{ type: "text", text: hint, text_elements: [] }] : []),
@@ -372,6 +370,7 @@ class Subscription {
       stopRoundtrip,
       reply: "",
       rounds: 0,
+      view,
       lastFrame: frameHash(url),
       frameChanged: false,
     };
@@ -424,21 +423,26 @@ class Subscription {
         return;
       }
       active.pending = true;
-      let result;
+      let result, box;
       try {
-        result = await this.act((this.validateSteps || validate)(steps));
+        const next = active.view.resolve(steps);
+        box = next.box;
+        result = box
+          ? "Read only. No input sent."
+          : await active.view.act(next.steps);
       } catch (e) {
         if (this.current !== active) return;
         throw e;
       }
       if (this.current !== active) return;
       this.arm();
-      const imageUrl = await this.frame();
+      const shot = await active.view.read(() => this.current === active, box);
       if (this.current !== active) return;
-      const hint = this.observe && (await this.observe(imageUrl));
-      if (this.current !== active) return;
+      const { image: imageUrl, hint, prompt } = shot;
       const hash = frameHash(imageUrl);
-      const unchanged = hash && hash === active.lastFrame;
+      // Changing between a close-up and a full view always needs a picture,
+      // even if every pixel is the same color.
+      const unchanged = !prompt && hash && hash === active.lastFrame;
       // A wait immediately after a screen transition can leave the model
       // referring to the old target. Show the settled view once. Later waits
       // on the same screen still get just the result and fresh control hints.
@@ -451,6 +455,7 @@ class Subscription {
           type: "inputText",
           text: [
             result || "Executed",
+            prompt,
             repeatForWait &&
               "The screen stayed the same while waiting. Use the attached image.",
             unchanged &&

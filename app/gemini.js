@@ -327,8 +327,10 @@ class Gemini {
     if (!this.screen.previous?.startsWith(jpeg))
       throw Error("Gemini Live needs a JPEG screen frame.");
     this.expect(turn, text);
-    const hint = this.observe && (await this.observe(this.screen.previous));
+    const frame = this.screen.previous;
+    const hint = this.observe && (await this.observe(frame));
     if (this.turn !== turn) return;
+    turn.invoke = this.bind?.(frame);
     turn.observed = true;
     turn.preparing = false;
     for (const message of this.wire.text(
@@ -452,6 +454,8 @@ class Gemini {
       ids.add(c.id);
       return validate(c.args?.steps);
     });
+    if (this.bind && !single && batches.length > 1)
+      throw Error("Paused · Waiting for a new screen.");
     if (!this.screen.previous)
       throw Error("Waiting for a screen image. Retry your request.");
     if (single) {
@@ -486,8 +490,10 @@ class Gemini {
     try {
       // Live audio has no initial text turn. Keep the first lookup local.
       if (!turn.observed && this.observe) {
-        await this.observe(this.screen.previous, false);
+        const frame = this.screen.previous;
+        await this.observe(frame, false);
         if (this.turn !== turn) return;
+        turn.invoke = this.bind?.(frame);
         turn.observed = true;
       }
       for (const [i, steps] of batches.entries()) {
@@ -503,7 +509,7 @@ class Gemini {
         }
         const output = skip
           ? "This action already ran. The duplicate was skipped. Stop and wait for a new request."
-          : await this.act(input);
+          : await (this.bind ? turn.invoke(input) : this.act(input));
         if (this.turn !== turn) return;
         results.push({
           id: calls[i].id,
@@ -526,8 +532,10 @@ class Gemini {
       this.arm();
       const data = await this.screen.update(this.direct);
       if (this.turn !== turn) return;
-      const hint = this.observe && (await this.observe(this.screen.previous));
+      const frame = this.screen.previous;
+      const hint = this.observe && (await this.observe(frame));
       if (this.turn !== turn) return;
+      turn.invoke = this.bind?.(frame);
       if (hint) results.at(-1).response.output += "\n" + hint;
       turn.pending = null;
       this.deadline(turn);

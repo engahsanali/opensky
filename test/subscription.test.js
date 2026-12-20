@@ -73,6 +73,50 @@ test("no account means no screen capture or API fallback", async () => {
   assert(!events.includes("frame"));
   assert(bot.closed);
 });
+function catalog(data) {
+  return class extends Mock {
+    async request(method, p) {
+      if (method === "model/list") return { data };
+      return super.request(method, p);
+    }
+  };
+}
+test("a malformed ChatGPT entry cannot hide a usable vision model", async () => {
+  const vision = { model: "vision", inputModalities: ["image"] };
+  for (const [serviceTiers, expected] of [
+    [undefined, undefined],
+    [{ id: "priority" }, undefined],
+    [[null, { id: "priority", name: "Fast" }], "priority"],
+  ]) {
+    const { bot } = client(catalog([null, { ...vision, serviceTiers }]), {
+      model: "vision",
+      speed: "priority",
+    });
+    await bot.ready;
+    assert.equal(bot.server.messages[0].method, "thread/start");
+    assert.equal(bot.server.messages[0].p.model, "vision");
+    assert.equal(bot.tier, expected);
+    bot.close();
+  }
+});
+test("a ChatGPT catalog without a usable vision model never starts a thread", async () => {
+  for (const data of [
+    null,
+    [
+      null,
+      { inputModalities: ["image"] },
+      { model: "bad id", inputModalities: ["image"] },
+      { model: "hidden", inputModalities: ["image"], hidden: true },
+      { model: "wrong", inputModalities: "image" },
+      { model: "text-only", inputModalities: ["text"] },
+    ],
+  ]) {
+    const { bot, events } = client(catalog(data));
+    await assert.rejects(bot.ready, /available ChatGPT vision model/);
+    assert.deepEqual(bot.server.messages, []);
+    assert(!events.includes("frame"));
+  }
+});
 test("one ephemeral ChatGPT thread handles screen, tools, feedback and audio", async () => {
   const { bot, events } = client();
   await bot.ask("hello");
@@ -159,6 +203,46 @@ test("ChatGPT omits consecutive identical images after labels within one turn", 
 function desktopCall(id, ...steps) {
   return { ...tool, id, params: { ...tool.params, arguments: { steps } } };
 }
+
+test("ChatGPT can inspect a region without input and acts on the new full frame", async () => {
+  const full = screenshot("blue");
+  const detail = screenshot("red");
+  const mapped = [];
+  const region = { x: 300, y: 200, w: 150, h: 100 };
+  const { bot, events } = client(Mock, {
+    frame: async () => full,
+    observe: async () => "Whole screen",
+    bind: (frame) => (steps) => void mapped.push({ frame, steps }),
+    zoom: async (box, source) => {
+      assert.deepEqual(box, region);
+      assert.equal(source, full);
+      return { frame: full, image: detail, region };
+    },
+  });
+  await bot.ask("Find and mark the icon");
+  const { messages } = bot.server;
+  const schema = messages.find((m) => m.method === "thread/start").p
+    .dynamicTools;
+  assert.match(JSON.stringify(schema), /"zoom"/);
+  await bot.receive(
+    desktopCall(101, { action: "zoom", ...region, effect: "none" }),
+  );
+  const [read, crop] = messages.at(-1).result.contentItems;
+  assert.match(read.text, /close-up/i);
+  assert.doesNotMatch(read.text, /Whole screen/);
+  assert.equal(crop.imageUrl, detail);
+  assert.deepEqual(mapped, []);
+  const label = { action: "label", x: 400, y: 250, text: "Here" };
+  await bot.receive(desktopCall(102, label));
+  assert.deepEqual(mapped, [
+    { frame: full, steps: [{ ...label, x: 360, y: 225 }] },
+  ]);
+  const [returned, image] = messages.at(-1).result.contentItems;
+  assert.match(returned.text, /full screen/i);
+  assert.equal(image.imageUrl, full);
+  assert.deepEqual(events, []);
+  bot.close();
+});
 
 test("ChatGPT shows a changed screen again on the first unchanged wait only", async () => {
   const blue = screenshot("blue");
@@ -281,6 +365,14 @@ class VisionOnly extends Mock {
     return result;
   }
 }
+class Fast extends Mock {
+  async request(method, p) {
+    const result = await super.request(method, p);
+    if (method === "model/list")
+      result.data[0].serviceTiers = [{ id: "priority", name: "Fast" }];
+    return result;
+  }
+}
 function withWhisper(recognize, Transport = VisionOnly) {
   const signals = [];
   const { bot, events } = client(Transport, {
@@ -381,6 +473,24 @@ test("a vision-only ChatGPT connection can navigate by voice without a screensho
   assert(!events.includes("frame"));
   assert(!bot.server.messages.some((m) => m.method === "turn/start"));
 });
+test("an exact screenshot request from Whisper stays on the computer", async () => {
+  const { bot, events, push } = withWhisper(() => "Take a screenshot.");
+  await bot.voiceReady();
+  push(10, true);
+  push(59);
+  await tick();
+  // The speaker might still add “of this panel”.
+  assert.deepEqual(events, []);
+  push(1);
+  await tick();
+  assert.deepEqual(events[0], [
+    { action: "copy_region", x: 0, y: 0, w: 1000, h: 1000 },
+  ]);
+  assert(!events.includes("frame"));
+  assert(!bot.server.messages.some((m) => m.method === "turn/start"));
+  bot.close();
+});
+
 test("other Whisper commands go to ChatGPT as text with a fresh frame, even on audio-capable models", async () => {
   for (const text of [
     "Click",
@@ -389,13 +499,15 @@ test("other Whisper commands go to ChatGPT as text with a fresh frame, even on a
     "Press shift+up",
     "Press the left arrow twice",
     "Scroll down and stop at the map",
+    "Take a screenshot of this panel",
+    "Take a screenshot and send it",
   ]) {
     const { bot, events, push } = withWhisper(() => text, Mock);
     await bot.voiceReady();
     push(8, true);
     // They may be thinking about the rest, so it waits longer than for a
     // command that can run here.
-    push(44);
+    push(59);
     await tick();
     assert.deepEqual(events, []);
     push(1);
@@ -407,6 +519,56 @@ test("other Whisper commands go to ChatGPT as text with a fresh frame, even on a
     ]);
   }
 });
+test("a one-second pause inside a spoken instruction keeps both halves together", async () => {
+  const { bot, events, push, signals } = withWhisper((n) =>
+    n === 1 ? "Type the words" : "Type the words sample text.",
+  );
+  await bot.voiceReady();
+  push(10, true);
+  push(50);
+  await tick();
+  assert.equal(signals.length, 1);
+  assert.deepEqual(events, []);
+  push(10, true);
+  assert(signals[0].aborted);
+  push(60);
+  await tick();
+  const turns = bot.server.messages.filter((m) => m.method === "turn/start");
+  assert.deepEqual(events, ["frame"]);
+  assert.equal(turns.length, 1);
+  assert.equal(turns[0].p.input[1].text, "Type the words sample text");
+  bot.close();
+});
+
+for (const [speed, pause, limit] of [
+  ["", 50, 60],
+  ["priority", 40, 45],
+])
+  test(`direct ChatGPT audio (${speed || "standard"}) sends one clip after a pause`, async () => {
+    const { bot, events } = client(Fast, { speed });
+    await bot.voiceReady();
+    const push = (count, sample) => {
+      for (let i = 0; i < count; i++) bot.audio(Buffer.alloc(960, sample));
+    };
+    push(10, 20);
+    push(pause, 0);
+    await tick();
+    assert.deepEqual(events, []);
+    push(10, 30);
+    push(limit - 1, 0);
+    await tick();
+    assert.deepEqual(events, []);
+    push(1, 0);
+    await tick();
+    const turns = bot.server.messages.filter((m) => m.method === "turn/start");
+    assert.deepEqual(events, ["frame"]);
+    assert.equal(turns.length, 1);
+    const clip = Buffer.from(turns[0].p.input[1].url.split(",")[1], "base64");
+    assert.equal(clip[44], 20);
+    assert.equal(clip[44 + (10 + pause) * 960], 30);
+    bot.close();
+  });
+
 test("ChatGPT drops paused, corrected and stopped Whisper requests", async () => {
   for (const action of ["close", "interrupt"]) {
     for (const quiet of [6, 13]) {
@@ -491,7 +653,7 @@ test("local speech segmentation rejects short noises and sends a WAV after pause
   for (let i = 0; i < 30; i++) speech.push(quiet);
   assert.equal(starts, 0);
   for (let i = 0; i < 10; i++) speech.push(loud);
-  for (let i = 0; i < 18; i++) speech.push(quiet);
+  for (let i = 0; i < 60; i++) speech.push(quiet);
   assert.equal(starts, 1);
   assert.equal(clips.length, 1);
   assert.equal(clips[0].toString("ascii", 0, 4), "RIFF");
@@ -499,14 +661,6 @@ test("local speech segmentation rejects short noises and sends a WAV after pause
   assert.equal(clips[0].readUInt32LE(40), clips[0].length - 44);
 });
 test("Fast requires an advertised tier and explicit selection", async () => {
-  class Fast extends Mock {
-    async request(method, p) {
-      const result = await super.request(method, p);
-      if (method === "model/list")
-        result.data[0].serviceTiers = [{ id: "priority", name: "Fast" }];
-      return result;
-    }
-  }
   for (const [transport, speed, expected] of [
     [Fast, "priority", "priority"],
     [Mock, "priority", undefined],
@@ -515,7 +669,7 @@ test("Fast requires an advertised tier and explicit selection", async () => {
     const { bot } = client(transport, { speed });
     await bot.ask("test");
     assert.equal(bot.server.messages.at(-1).p.serviceTierForTurn, expected);
-    assert.equal(bot.speech.pauseBlocks, expected ? 13 : 18);
+    assert.equal(bot.speech.pauseBlocks, expected ? 45 : 60);
   }
 });
 
