@@ -22,21 +22,42 @@ function displayKey({ id, scaleFactor, rotation, bounds }) {
 
 function bindScreen(
   frame,
-  { guard, act, shared, reviewing, reviewCount, media, patchMatches },
+  {
+    guard,
+    act,
+    shared,
+    reviewing,
+    reviewCount,
+    media,
+    patchMatches,
+    desktop,
+    selectScreen,
+    physical,
+  },
 ) {
   const display = shared();
   const key = displayKey(display);
+  const workspace = desktop?.();
+  const geometry = guard.observation?.geometry;
+  if (
+    desktop &&
+    (!geometry ||
+      geometry.monitorId !== display.id ||
+      geometry.desktopId !== workspace)
+  )
+    throw Error(changed);
   const reviews = reviewCount();
   const ensureDisplay = (current) => {
     current();
-    if (displayKey(shared()) !== key) throw Error(changed);
+    if (displayKey(shared()) !== key || desktop?.() !== workspace)
+      throw Error(changed);
   };
   const bound = guard.bind(frame, (steps, current) => {
     const check = () => ensureDisplay(current);
     check();
     return act(steps, false, check);
   });
-  // Both closures consume the same one-use observation. Never grant a late
+  // All closures consume the same one-use observation. Never grant a late
   // zoom request access to a newer screen, even one with identical pixels.
   const read = guard.bind(frame, async (_, current, box) => {
     const check = () => {
@@ -54,10 +75,21 @@ function bindScreen(
     )
       throw Error(changed);
     guard.saw(shot.frame, hands);
-    const { width, height } = display.bounds;
+    const { width, height } = physical?.(display) ?? display.bounds;
     return { ...shot, bounds: { width, height } };
   });
   bound.zoom = (box) => read([], box);
+  if (selectScreen) {
+    const switchView = guard.bind(frame, (_, current, name) => {
+      ensureDisplay(current);
+      if (reviewing() || reviewCount() !== reviews) throw Error(changed);
+      return selectScreen(name, () => {
+        ensureDisplay(current);
+        if (reviewing() || reviewCount() !== reviews) throw Error(changed);
+      });
+    });
+    bound.screen = (name) => switchView([], name);
+  }
   return bound;
 }
 module.exports = { bindScreen, jpeg, compositorDetail };

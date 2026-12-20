@@ -5,6 +5,7 @@ const telemetry = require("./telemetry");
 function fingerprint(bytes, m = {}, windowId = m.windowId) {
   const geometry = [
     m.monitorId,
+    m.desktopId,
     windowId == null ? null : String(windowId),
     m.generation,
     m.dpiScale,
@@ -60,6 +61,7 @@ function cropMetadata(frame, rect) {
     width: w,
     height: h,
     monitorId: frame.monitorId,
+    desktopId: frame.desktopId,
     windowId: frame.windowId,
     dpiScale: frame.dpiScale,
     timestamp: frame.timestamp,

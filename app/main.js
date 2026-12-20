@@ -19,6 +19,10 @@ function startTrace(client) {
 
 const coordinates = require("./coordinates");
 const {
+  workspaceCommand,
+  navigate: navigateWorkspace,
+} = require("./workspace");
+const {
   app,
   BrowserWindow,
   globalShortcut,
@@ -333,6 +337,15 @@ function problem(message) {
 }
 const primary = () => screen.getPrimaryDisplay();
 const workScreen = new WorkScreen(screen);
+const workspace = driver.workspace?.(screen, () =>
+  [bar, overlay].filter((w) => w && !w.isDestroyed()),
+);
+const desktopId = () => workspace?.current() ?? undefined;
+const physicalBounds = (display) =>
+  mac || linux
+    ? display.bounds
+    : (workspace?.physical(display) ??
+      screen.dipToScreenRect(null, display.bounds));
 const multiple = () => !linux && workScreen.all().length > 1;
 // On GNOME the person picks which display to share.
 const shared = () => {
@@ -354,9 +367,7 @@ const guard = new Guard({
     const display = shared();
     if (mac) return display.bounds;
     if (linux && display.scaleFactor !== 1) return null;
-    return linux
-      ? display.bounds
-      : screen.dipToScreenRect(null, display.bounds);
+    return physicalBounds(display);
   },
   showLabel: mark,
   read: () => media("frame"),
@@ -373,7 +384,9 @@ const guard = new Guard({
         locale,
         display: shared(),
         anchor:
-          driver.gnome || workScreen.id != null ? undefined : layout.anchor(),
+          driver.gnome || workScreen.id != null || workScreen.view != null
+            ? undefined
+            : layout.anchor(),
         globalKeys: !driver.gnome,
         listen: spoken ? listenForAnswer : undefined,
         onEnd: (why, question) => {
@@ -591,6 +604,7 @@ function write(next) {
 function change(name, value) {
   if (!linux && name === "workScreen") {
     workScreen.choose(value);
+    coordinates.invalidateDisplays();
     // Discard the old stream, pending shares, context and any Carry on.
     stop();
     request = "";
@@ -1342,6 +1356,88 @@ function arm() {
   ));
 }
 let requestId = 0;
+let viewVersion = 0;
+function resetView() {
+  viewVersion++;
+  sharing.end();
+  ui("release");
+  speechFrames.clear();
+  optimizer.clear();
+  coordinates.invalidateDisplays();
+  clearOverlay();
+}
+
+async function selectScreen(name, current) {
+  const check = () => {
+    current();
+    if (
+      !workScreen.roaming ||
+      workScreen.id != null ||
+      ledger.hold ||
+      guard.unverified ||
+      guard.unverifiedClick ||
+      guard.concurrent
+    )
+      throw Error("Paused · The target changed. Ask again.");
+  };
+  const select = (target) => {
+    check();
+    workScreen.target(target);
+    resetView();
+    // Don't reset the turn's review, typing or retry history on a view change.
+    guard.changeView();
+    refreshSettings();
+  };
+  if (name !== "all") return select(name);
+  const capture = () =>
+    workScreen.overview(desktopCapturer, nativeImage, check);
+  const image = await (unseen ? unseen.read(capture) : capture());
+  check();
+  return {
+    image: "data:image/jpeg;base64," + image.toJPEG(78).toString("base64"),
+    select,
+  };
+}
+
+async function runWorkspace(command) {
+  if (linux) return "Use your system screen chooser.";
+  numbers.clear();
+  const token = epoch,
+    { signal } = guard;
+  countInput();
+  const hands = guard.hands(),
+    origin = screen.getCursorScreenPoint();
+  const check = () => {
+    signal.throwIfAborted();
+    if (token !== epoch || reviewing() || ledger.hold) throw Error("Cancelled");
+    if (!["window", "desktop", "drag"].includes(command.action)) return;
+    guard.untouched(hands);
+    if (
+      bar.isFocused() ||
+      driver.pressing?.() ||
+      driver.typing?.() ||
+      movedDuringAction(
+        config.pointerMode,
+        origin,
+        screen.getCursorScreenPoint(),
+      )
+    )
+      throw Error("Paused · You took control");
+  };
+  try {
+    return await navigateWorkspace(workScreen, command, {
+      api: workspace,
+      check,
+      delay,
+    });
+  } finally {
+    // Also drop frames after an interrupted or only partially completed switch.
+    if (token === epoch && !["screens", "desktops"].includes(command.action)) {
+      resetView();
+      refreshSettings();
+    }
+  }
+}
 const requests = new Map();
 ipcMain.on("result", (event, id, value, error, encodeMs) => {
   if (fromBar(event)) requests.get(id)?.(value, error, encodeMs);
@@ -1428,6 +1524,9 @@ async function takeMedia(kind, arg) {
       img.getSize(),
     );
   }
+  const display = shared();
+  const desktop = desktopId();
+  const version = viewVersion;
   return new Promise((resolve, reject) => {
     const id = ++requestId;
     const timer = setTimeout(
@@ -1439,14 +1538,17 @@ async function takeMedia(kind, arg) {
         telemetry.record("encode_ms", encodeMs);
       clearTimeout(timer);
       requests.delete(id);
-      if (error) reject(Error(error));
-      else {
-        if (kind !== "record" && typeof value === "string") {
-          const display = shared();
-          let b =
-            mac || linux
-              ? display.bounds
-              : screen.dipToScreenRect(null, display.bounds);
+      if (error) return reject(Error(error));
+      try {
+        if (
+          version !== viewVersion ||
+          display.id !== shared().id ||
+          desktop !== desktopId()
+        )
+          throw Error("Display changed. Ask again.");
+        const image = kind === "zoom" ? value?.frame : value;
+        if (kind !== "record" && typeof image === "string") {
+          let b = physicalBounds(display);
           if (kind === "crop") {
             const x = Math.floor((b.width * arg.x) / 1000);
             const y = Math.floor((b.height * arg.y) / 1000);
@@ -1464,16 +1566,17 @@ async function takeMedia(kind, arg) {
             };
           }
           // Exact byte matches reuse dimensions only. Always sample fresh window and display state.
-          const previous = coordinates.captureMetadata(value);
+          const previous = coordinates.captureMetadata(image);
           const size = previous
             ? { width: previous.imageWidth, height: previous.imageHeight }
-            : nativeImage.createFromDataURL(value).getSize();
+            : nativeImage.createFromDataURL(image).getSize();
           if (size.width > 0 && size.height > 0)
             coordinates.remember(
-              value,
+              image,
               coordinates.metadata({
                 ...b,
                 monitorId: display.id,
+                desktopId: desktop,
                 windowId: frontNow()?.toString(),
                 dpiScale: display.scaleFactor,
                 imageWidth: size.width,
@@ -1482,6 +1585,8 @@ async function takeMedia(kind, arg) {
             );
         }
         resolve(value);
+      } catch (e) {
+        reject(e);
       }
     });
     ui("media", { id, kind, arg, fresh: driver.gnome && kind === "record" });
@@ -1688,6 +1793,7 @@ async function execute(steps, localOnly, resolveStep, checkCapture) {
     return entry;
   };
   const { signal } = guard;
+  const desktopAtStart = desktopId();
   const bounds = compositor ? await driver.monitor() : shared().bounds;
   const split = multiple();
   let background = false,
@@ -1709,6 +1815,8 @@ async function execute(steps, localOnly, resolveStep, checkCapture) {
       await task.wait();
       return check(reviewed);
     }
+    if (desktopAtStart !== desktopId())
+      throw Error("Paused · The target changed. Ask again.");
     if (reviewed && !ownPointer) last = current;
     checkCapture?.();
     if (token !== epoch) throw Error("Cancelled");
@@ -1976,7 +2084,7 @@ async function execute(steps, localOnly, resolveStep, checkCapture) {
     let p = null;
     if (s.x != null && (a === "move" || pointerInput)) {
       if (!mac && !linux) {
-        const desktop = screen.dipToScreenRect(null, bounds);
+        const desktop = physicalBounds(shared());
         const geometry =
           guard.observation?.geometry ||
           coordinates.captureMetadata(guard.observation?.frame);
@@ -1986,17 +2094,7 @@ async function execute(steps, localOnly, resolveStep, checkCapture) {
         );
         // Pointer and overlay geometry use DIP. Pointer.toScreen hands the
         // physical execution point to the native driver.
-        p = {
-          x: Math.round(
-            bounds.x +
-              ((physical.x - desktop.x) * bounds.width) / desktop.width,
-          ),
-          y: Math.round(
-            bounds.y +
-              ((physical.y - desktop.y) * bounds.height) / desktop.height,
-          ),
-          physical,
-        };
+        p = coordinates.pointerPoint(bounds, desktop, physical);
       } else
         p = {
           x:
@@ -2246,8 +2344,12 @@ function connect() {
       settled = delay(55);
     }
   }
-  const signature = () =>
-    driver.windowSignature?.() ?? (mac ? frontWindow() : null);
+  const signature = () => {
+    const window = driver.windowSignature?.() ?? (mac ? frontWindow() : null);
+    return window && workspace
+      ? `${viewVersion}/${desktopId()}/${window}`
+      : window;
+  };
   const client = new Client(key, {
     traceTurn: () => turnTrace,
     beginSpeech(paused) {
@@ -2270,6 +2372,7 @@ function connect() {
         return;
       }
       const local =
+        workspaceCommand(text) ||
         isWorkflow(request) ||
         !!shortcuts.peek(request, config.language) ||
         shortcuts.peek(text, config.language) ||
@@ -2330,6 +2433,13 @@ function connect() {
         return "Stopped";
       }
       ledger = new StepLedger();
+      const workspaceStep = workspaceCommand(text);
+      if (workspaceStep) {
+        request = "";
+        if (["drag", "all"].includes(workspaceStep.action))
+          return "Type this command in the bar.";
+        return runWorkspace(workspaceStep);
+      }
       if (browserCommand(text)) {
         request = "";
         return tr("Type browser commands in the bar.");
@@ -2356,6 +2466,9 @@ function connect() {
         ? hint + batches.references(rows)
         : "";
     },
+    ...(workScreen.roaming
+      ? { screens: () => (workScreen.roaming ? workScreen.hint() : "") }
+      : {}),
     bind: (frame) =>
       bindScreen(frame, {
         guard,
@@ -2365,6 +2478,9 @@ function connect() {
         reviewCount,
         media,
         patchMatches,
+        desktop: workspace ? desktopId : undefined,
+        physical: physicalBounds,
+        selectScreen: workScreen.roaming ? selectScreen : undefined,
       }),
     zoom: (box, _frame, bound) => bound.zoom(box),
     point: (text) => guard.point(text, config.language),
@@ -2793,7 +2909,7 @@ ipcMain.on("command", (event, input) => {
   const command = browserCommand(input);
   if (command) return runBrowser(command);
   request = input;
-  return run(input);
+  return run(input, true);
 });
 // Buttons in the bar only name a step. They never carry a request or approve.
 let confirmUpdate;
@@ -2849,7 +2965,15 @@ ipcMain.on("next", (event, act, updateRequest) => {
           request,
   );
 });
-async function run(input) {
+async function run(input, typed = false) {
+  const workspaceStep = workspaceCommand(input);
+  if (workspaceStep) {
+    if (reviewing()) return;
+    if (!typed && ["all", "drag"].includes(workspaceStep.action))
+      return stop("Type this command in the bar.");
+    request = "";
+    stop();
+  }
   if (browserCommand(input))
     return end("note", tr("Type browser commands in the bar."));
   acted = false;
@@ -2863,7 +2987,7 @@ async function run(input) {
   const saved = isWorkflow(input);
   // File operations stay local on GNOME. Replay still requests sharing.
   const localWorkflow = driver.gnome && saved && managesWorkflows(input);
-  if (!saved && !step && !configured() && !target) {
+  if (!workspaceStep && !saved && !step && !configured() && !target) {
     ui("draft", input);
     setup.open("ai");
     return;
@@ -2891,7 +3015,11 @@ async function run(input) {
     let window;
     // Wayland has no local control map. Don't open GNOME's screen-sharing
     // dialog just to report that a number command has no matching control.
-    if (!localWorkflow && (command === undefined || !compositor))
+    if (
+      (!workspaceStep || !linux) &&
+      !localWorkflow &&
+      (command === undefined || !compositor)
+    )
       window = (await release())?.window;
     if (token !== epoch) return;
     // Keys must reach the window people came from, however they sent this.
@@ -2904,7 +3032,10 @@ async function run(input) {
       if (token !== epoch) return;
     }
 
-    if (saved) {
+    if (workspaceStep) {
+      const message = await runWorkspace(workspaceStep);
+      if (token === epoch) finish(message, "reply");
+    } else if (saved) {
       await delay(35);
       if (token !== epoch) return;
       const { signal } = guard;
@@ -3082,7 +3213,7 @@ else
       });
     bar.on("focus", barFocused);
     bar.webContents.on("before-input-event", (_, input) => barTyped(input));
-    bar.setBounds(layout.place(primary().workArea, null));
+    bar.setBounds(layout.start(screen));
     if (process.platform === "win32")
       stopActiveWatch = watchActiveWindow(bar, () => {
         if (!setup?.coach?.isFocused()) previous = driver.active();
@@ -3163,8 +3294,10 @@ else
     function displayChanged(_, display, metrics) {
       if (bar.isDestroyed()) return;
       if (onlyRoom(metrics)) return position();
-      coordinates.invalidateDisplays();
+      resetView();
+      workScreen.roaming = false;
       if (
+        live ||
         busy ||
         voice ||
         reviewing() ||

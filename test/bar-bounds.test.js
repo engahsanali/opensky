@@ -54,6 +54,17 @@ const secondary = {
   workArea: area,
 };
 
+test("the default anchor on a 150% display starts on a physical pixel", () => {
+  const bar = new BarBounds();
+  const screen = {
+    getPrimaryDisplay: () => ({ ...primary, scaleFactor: 1.5 }),
+  };
+  const initial = bar.start(screen);
+  assert.equal((initial.y * 1.5) % 1, 0);
+  assert.equal(initial.height, compact.height);
+  assert.deepEqual(bar.place(primary.workArea, initial, compact), initial);
+});
+
 test("display changes don't grow the bar when Windows rounds its bounds", () => {
   const bar = new BarBounds();
   const screen = { getDisplayMatching: () => primary };

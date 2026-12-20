@@ -844,6 +844,15 @@ app
     await check('$("sheet").innerText.includes("Workflow not found")');
     console.log("Offline workflow save, replay and deletion passed");
 
+    if (process.platform !== "linux") {
+      await send("use screen primary");
+      await check('$("sheet").innerText.includes("Using ")');
+      // The Settings choice above can't be widened by the command bar.
+      await send("use all screens");
+      await check('$("sheet").innerText.includes("Choose a screen")');
+      console.log("Local screen commands respect the Settings lock");
+    }
+
     // Without an AI, a question keeps its words and opens the choice of one.
     await run(
       'sky.invoke("connect", { connection: "here", model: "qwen3-vl-2b" })',
@@ -1089,17 +1098,18 @@ app
       setTimeout(()=>clearInterval(timer),2000)
       return canvas.captureStream(24)
     }
-    const frame=await media('frame')
-    const crop=await media('crop',{x:0,y:0,w:500,h:500})
+    const {image:frame,encodeMs}=await media('frame')
+    const {image:crop}=await media('crop',{x:0,y:0,w:500,h:500})
     const previousTrack=display.getVideoTracks()[0], voiceVersion=version
     const data=await media('record',1,true)
     const isolated = previousTrack.readyState==='ended' && !display && !opening
     releaseDisplay()
-    return [frame.slice(0,15),crop.slice(0,14),data.byteLength, isolated && version===voiceVersion]
+    return [frame.slice(0,15),crop.slice(0,14),data.byteLength, isolated && version===voiceVersion,encodeMs]
   })()`);
     bar.showInactive();
     assert.equal(proof[0], "data:image/jpeg");
     assert.equal(proof[1], "data:image/png");
+    assert(Number.isFinite(proof[4]) && proof[4] >= 0);
     assert(proof[2] > 100);
     assert.equal(
       proof[3],

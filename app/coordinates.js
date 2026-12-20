@@ -13,6 +13,7 @@ function metadata({
   imageHeight = height,
   dpiScale = 1,
   monitorId = "primary",
+  desktopId,
   windowId,
   timestamp = Date.now(),
 }) {
@@ -26,6 +27,7 @@ function metadata({
   return Object.freeze({
     captureId,
     monitorId,
+    ...(desktopId == null ? {} : { desktopId }),
     ...(windowId == null ? {} : { windowId }),
     physicalOriginX: x,
     physicalOriginY: y,
@@ -94,6 +96,23 @@ function invalidateDisplays() {
   generation++;
   captures.clear();
 }
+// Electron positions overlays in DIPs, but SendInput must keep the exact
+// physical pixel. Rounding a last pixel must not move into the next display.
+function pointerPoint(bounds, area, physical) {
+  const axis = (key, size) => {
+    const offset = physical[key] - area[key];
+    if (!Number.isFinite(offset) || offset < 0 || offset >= area[size])
+      throw Error("Coordinates outside capture.");
+    return (
+      bounds[key] +
+      Math.min(
+        bounds[size] - 1,
+        Math.round((offset * bounds[size]) / area[size]),
+      )
+    );
+  };
+  return { x: axis("x", "width"), y: axis("y", "height"), physical };
+}
 function physicalPoint(p) {
   if (![p.x, p.y].every(Number.isFinite))
     throw Error("Invalid physical point.");
@@ -107,5 +126,6 @@ module.exports = {
   captureMetadata,
   invalidateDisplays,
   physicalPoint,
+  pointerPoint,
   validateCapture: valid,
 };

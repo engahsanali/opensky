@@ -179,24 +179,28 @@ class Guard {
     if (mode === "matters") return !!kind;
     return true;
   }
-  reset(keepAccess = false) {
+  // A new screen must not inherit an in-flight UIA lookup, a cached picture,
+  // or a field identified on a different screen with identical pixels.
+  changeView() {
     this.controller?.abort();
     this.controller = new AbortController();
-    this.capture = null;
+    this.capture = this.observation = this.cached = null;
+    this.hovered = this.aimed = this.newest = this.latestInput = null;
+    this.sights = new Map();
+    this.backgroundWindow = this.backgroundAnchor = null;
+  }
+  reset(keepAccess = false) {
+    this.changeView();
     // A numbered selection spans two commands and needs the original AX references.
     if (!keepAccess) this.access.close();
-    this.observation = this.retry = this.cached = this.attempt = null;
+    this.retry = this.attempt = null;
     this.retryPoint = null;
-    this.hovered = this.aimed = this.newest = null;
-    this.latestInput = null;
-    this.sights = new Map();
     this.unverified = false;
     this.unverifiedClick = false;
     this.lost = this.unseen = this.strayed = false;
     // Words typed for one request must never appear in a question about another.
     this.typed = null;
     this.typedBefore = false;
-    this.backgroundWindow = this.backgroundAnchor = null;
     this.concurrent = false;
   }
   get signal() {

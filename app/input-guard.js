@@ -139,6 +139,34 @@ function windowsClick({ x, y }, [left, top, width, height], flag, count) {
   return events;
 }
 
+// Send the whole gesture atomically, with one button-down and one release.
+// Don't interpolate through gaps between monitors where Windows clips moves.
+function windowsDrag(from, to, area) {
+  const [x, y, width, height] = area;
+  if (
+    !area.every(Number.isSafeInteger) ||
+    width > 65536 ||
+    height > 65536 ||
+    ![from, to].every(
+      (p) =>
+        Number.isSafeInteger(p.x) &&
+        Number.isSafeInteger(p.y) &&
+        p.x >= x &&
+        p.x < x + width &&
+        p.y >= y &&
+        p.y < y + height,
+    ) ||
+    (from.x === to.x && from.y === to.y)
+  )
+    throw Error("Invalid drag target.");
+  const click = windowsClick(from, area, 2, 1);
+  return Buffer.concat([
+    click.subarray(0, 80),
+    windowsClick(to, area, 2, 0),
+    click.subarray(80),
+  ]);
+}
+
 // Counts how often a mouse button went down, whoever asks about it. Windows says
 // once if a button was pressed since the last look, even if it's up again.
 function countPresses(read) {
@@ -311,6 +339,7 @@ module.exports = {
   windowsKeyboard,
   windowsTyping,
   windowsClick,
+  windowsDrag,
   countPresses,
   countStrokes,
   foreground,
