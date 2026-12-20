@@ -77,7 +77,8 @@ const {
 } = require("./providers");
 const { setOption } = require("./options");
 const { checkKey, inspectServer } = require("./connections");
-const { trouble, unanswered, unsure } = require("./trouble");
+const { isLoud } = require("./speech");
+const { trouble, unanswered, unsure, kind: problemKind } = require("./trouble");
 const { serviceName, isLive } = require("./ai");
 const { Hotkey, labels } = require("./hotkey");
 const { useConnectorFolder, installConnector } = require("./connector");
@@ -267,7 +268,7 @@ let request = "",
 const paused = (message) => ({
   title: tr("Paused"),
   text: message.replace(/^[^·]+· /, ""),
-  left: { label: tr("Stop"), act: "dismiss" },
+  left: { label: tr("Stop"), act: "stop" },
   right: { label: tr("Carry on"), act: "carry" },
 });
 function problem(message) {
@@ -556,6 +557,15 @@ function write(next) {
 // The text of a setting's window never decides more than that setting.
 function change(name, value) {
   const next = setOption(config, name, value);
+  // Opting into local startup is not permission to stream audio on open.
+  if (
+    name === "localVoice" &&
+    !value &&
+    config.localVoice &&
+    provider() === "chatgpt" &&
+    next.autoListen
+  )
+    delete next.autoListen;
   if (name === "autoListen" && value && config.voice === false)
     throw Error("Turn on Voice first.");
   write(next);
@@ -1145,7 +1155,9 @@ function cancel() {
   ui("cancel");
   if (!numbers.active) clearOverlay();
 }
+let recovery;
 function stop(message = "") {
+  recovery = null;
   numbers.clear();
   shortcuts.reset();
   clearTimeout(idleTimer);
@@ -1186,7 +1198,8 @@ function finish(message, kind = "done") {
   disarm();
   busy = false;
   if (holding === "interrupted") holding = "clicked";
-  end(kind, message);
+  if (kind === "problem") problem(message);
+  else end(kind, message);
   ui("busy", false);
   if (!voice) {
     if (!numbers.active) globalShortcut.unregister("Escape");
@@ -1932,6 +1945,69 @@ let chosen = "";
 function configured() {
   return Boolean(config.provider || availableKey(config, providerEnv));
 }
+// A failed turn never retries input. Keep only fresh microphone blocks and
+// wait for speech before opening another connection, even for live providers.
+function voiceProblem(message) {
+  const original = originals.get(message) || message;
+  if (
+    !voice ||
+    [
+      "key",
+      "signedOut",
+      "microphone",
+      "access",
+      "protected",
+      "missing",
+    ].includes(problemKind(original, provider())) ||
+    /credits|billing|usage limit|unauthorized|invalid key|permission denied/i.test(
+      original,
+    ) ||
+    (/quota/i.test(original) && !/rate limit/i.test(original))
+  )
+    return stop(message);
+  const failed = live;
+  live = null;
+  if (failed && !failed.closed) failed.close();
+  cancel();
+  recovery = { blocks: [], loud: 0, quiet: recovery?.connecting ? 0 : 18 };
+  finish(message, "problem");
+}
+async function reconnect(pending) {
+  pending.connecting = true;
+  try {
+    const client = connect();
+    await client.voiceReady?.();
+    if (pending !== recovery || client !== live || !voice) return;
+    recovery = null;
+    for (const block of pending.blocks) {
+      if (client !== live || !voice || reviewing()) break;
+      client.audio(block);
+    }
+  } catch (error) {
+    if (recovery === pending) voiceProblem(error.message);
+  }
+}
+function resumeAudio(bytes) {
+  if (![640, 960].includes(bytes?.byteLength)) return;
+  const block = Buffer.from(bytes);
+  const pending = recovery;
+  // After a failed handshake discard the rest of that utterance.
+  if (pending.quiet < 18) {
+    pending.quiet = isLoud(block) ? 0 : pending.quiet + 1;
+    return;
+  }
+  // Bound startup latency to two seconds. Never replay a truncated request.
+  if (pending.connecting && pending.blocks.length >= 100)
+    return voiceProblem("Connection timed out.");
+  pending.blocks.push(block);
+  if (pending.connecting) return;
+  if (pending.blocks.length > 14) pending.blocks.shift();
+  pending.loud = isLoud(block) ? pending.loud + 1 : 0;
+  if (pending.loud >= 4) {
+    handBack();
+    void reconnect(pending);
+  }
+}
 function connect() {
   if (waylandOnly) throw Error(tr(localOnlyMessage));
   if (!configured())
@@ -1972,7 +2048,7 @@ function connect() {
       settled = delay(55);
     }
   }
-  return (live = new Client(key, {
+  const client = new Client(key, {
     prepare,
     tr: trace,
     provider: mode,
@@ -1999,6 +2075,10 @@ function connect() {
     cancel,
     shortcuts,
     workflow: (text) => {
+      if (voice && /^stop(?: listening)?[.!?]*$/i.test(text.trim())) {
+        stop();
+        return "Stopped";
+      }
       request = text;
       acted = false;
       return isWorkflow(text) ? runWorkflow(text, true) : undefined;
@@ -2031,19 +2111,26 @@ function connect() {
     act: (steps, localOnly) =>
       act(steps, !!localOnly && !steps.some((s) => needsReview(s))),
     // After doing something, a few words are enough. An answer stays open.
-    done: (message) =>
-      message.startsWith("Paused · ")
-        ? stop(message)
-        : finish(
-            tr(message),
-            acted && message.length <= 48 && !/[\n?]/.test(message)
-              ? "done"
-              : "reply",
-          ),
-    missed: () => finish(tr("Didn’t catch that. Try again?"), "missed"),
+    done: (message) => {
+      if (live !== client) return;
+      if (message.startsWith("Paused · ")) return voiceProblem(message);
+      finish(
+        tr(message),
+        acted && message.length <= 48 && !/[\n?]/.test(message)
+          ? "done"
+          : "reply",
+      );
+    },
+    missed: () => {
+      if (live === client)
+        finish(tr("Didn’t catch that. Try again?"), "missed");
+    },
     preview: () => visibility?.restore(),
-    error: stop,
+    error: (message) => {
+      if (live === client) voiceProblem(message);
+    },
     status: (text) => {
+      if (live !== client) return;
       // They started to speak. A pause in the sentence no longer hides the bar,
       // so give the keyboard back now, well before anything is sent.
       if (text === "Listening…") handBack();
@@ -2073,7 +2160,8 @@ function connect() {
         : "";
     },
     arm,
-  }));
+  });
+  return (live = client);
 }
 ipcMain.handle("settings", settings);
 const links = {
@@ -2118,6 +2206,7 @@ ipcMain.on("audio", (_, bytes) => {
   if (!voice) return;
   // While a question is open, nothing said reaches the AI.
   if (reviewing()) answer?.audio(bytes);
+  else if (recovery) resumeAudio(bytes);
   else live?.audio(bytes);
 });
 ipcMain.handle("voice", async (event, automatic = false) => {
@@ -2135,6 +2224,7 @@ ipcMain.handle("voice", async (event, automatic = false) => {
     }
     return { capture: false, rate: 16000 };
   }
+  if (voice) return;
   const requested = epoch;
   try {
     return await startListening(requested, automatic === true);
@@ -2165,6 +2255,7 @@ async function startListening(requested, automatic) {
   const client = connect();
   if (requested !== epoch) return;
   if (!client.speech?.recognize) numbers.clear();
+  let offline;
   if (client.voiceReady) {
     watchEscape();
     busy = true;
@@ -2178,15 +2269,24 @@ async function startListening(requested, automatic) {
       await client.voiceReady();
     } catch (error) {
       if (requested !== epoch) return;
-      stop();
-      if (!(error instanceof WhisperUnavailable)) throw error;
-      end("notice", {
-        title: tr("Voice couldn’t start"),
-        text: tr(error.text, { url: endpoint("whisper") }),
-        left: { label: tr("Type instead"), act: "dismiss" },
-        right: { label: tr("Try again"), act: "listen" },
-      });
-      return;
+      if (!(error instanceof WhisperUnavailable)) {
+        if (
+          !/network|timed out|timeout|disconnected|connection failed|fetch failed/i.test(
+            originals.get(error.message) || error.message,
+          )
+        )
+          throw error;
+        offline = error.message;
+      } else {
+        stop();
+        end("notice", {
+          title: tr("Voice couldn’t start"),
+          text: tr(error.text, { url: endpoint("whisper") }),
+          left: { label: tr("Type instead"), act: "dismiss" },
+          right: { label: tr("Try again"), act: "listen" },
+        });
+        return;
+      }
     }
     busy = false;
   }
@@ -2215,7 +2315,8 @@ async function startListening(requested, automatic) {
   ui("busy", false);
   presence?.setToolTip(listeningTip());
   watchEscape();
-  return { capture: !compositor, rate: client.rate || 24000 };
+  if (offline) voiceProblem(offline);
+  if (voice) return { capture: !compositor, rate: client.rate || 24000 };
 }
 // Prepare the local CLI during typing. No microphone, frames or prompt are sent.
 ipcMain.on("warm", () => {
@@ -2296,7 +2397,7 @@ async function waylandCommand(event, input) {
     shortcuts.completed(step);
     finish(tr(step.action === "copy_region" ? "Screenshot copied" : "Done"));
   } catch (e) {
-    if (token === epoch) stop(e.message);
+    if (token === epoch) voiceProblem(e.message);
   }
 }
 // Wait until the keys that started this are up and a window has the keyboard.
@@ -2329,6 +2430,7 @@ ipcMain.on("command", (event, input) => {
   if (event.sender !== bar?.webContents || typeof input !== "string") return;
   if (!input.trim()) return;
   if (waylandOnly) return waylandCommand(event, input);
+  if (voice) stop();
   request = input;
   return run(input);
 });
@@ -2358,9 +2460,11 @@ ipcMain.on("next", (event, act, updateRequest) => {
   if (act === "update:restart") return updates.restart();
   if (act.startsWith("setup:")) return setup.open(act.slice(6));
   if (act === "listen") return ui("listen");
+  if (act === "stop") return stop();
   if (act !== "retry" && act !== "carry") return;
   // A live conversation has no words to repeat.
   if (!request) return ui("listen");
+  if (recovery?.connecting) return;
   telemetry.record("replan_count");
   const local =
     shortcuts.match(request, config.language) || isWorkflow(request);
@@ -2425,7 +2529,7 @@ async function run(input) {
       const result = await runWorkflow(input, false, () => (kind = "reply"));
       if (token !== epoch || signal.aborted) return;
       // Taking over pauses a workflow like any other request.
-      if (result.startsWith("Paused · ")) stop(result);
+      if (result.startsWith("Paused · ")) voiceProblem(result);
       else finish(tr(result), kind);
     } else if (step) {
       if (!["label", "open", "record"].includes(step.action)) await delay(35);
@@ -2464,7 +2568,7 @@ async function run(input) {
       });
     }
   } catch (e) {
-    if (token === epoch) stop(e.message);
+    if (token === epoch) voiceProblem(e.message);
   }
 }
 function windowFor(file, options) {
@@ -2492,6 +2596,8 @@ function windowFor(file, options) {
   return win;
 }
 function cleanup() {
+  recovery = null;
+  voice = false;
   numbers.clear();
   guard.reset();
   epoch++;

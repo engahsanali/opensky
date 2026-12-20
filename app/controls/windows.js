@@ -190,7 +190,7 @@ function createAdapter(
         if (reading) {
           const data = await client.request(
             "snapshot",
-            { full: !!options?.full },
+            { full: options?.full !== false },
             opts,
           );
           const snap = snapshotData(data);

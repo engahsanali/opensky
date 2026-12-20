@@ -416,7 +416,7 @@ On a Mac and on Windows, voice works as soon as you install Opensky. A speech pr
 | --- | --- |
 | **VOICE-1** | **Settings → Voice** always says who hears you. If it isn’t only your computer, Opensky names the company. |
 | **VOICE-2** | If speech is turned into text here and that fails, voice stops. Your sound is never sent to an AI instead. |
-| **VOICE-3** | Opening the bar starts listening. Hiding it stops listening. You can turn the first part off. |
+| **VOICE-3** | Opening the bar starts listening. Hiding it stops listening. You can turn the first part off. One microphone press keeps listening across requests, replies, missed speech and pauses. After a connection failure, fresh speech reconnects without repeating the previous request. Stop, Escape or typing ends listening. With local transcription, saying “stop” also ends it. During review, speech only answers the question. |
 | **VOICE-4** | When an AI hears you directly, opening the bar doesn’t start listening, unless you turned that on yourself. |
 | **VOICE-5** | Opening at login never turns on the microphone. |
 | **VOICE-6** | Opensky never saves your voice. |

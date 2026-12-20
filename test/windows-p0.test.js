@@ -255,3 +255,22 @@ test("a replacement window may not supply a matching name and id", async () => {
   await assert.rejects(guard.before(click, check), /changed/);
   assert.deepEqual(presses, []);
 });
+
+test("Windows snapshots use the full map unless only window identity is requested", async () => {
+  const calls = [];
+  const adapter = createAdapter(() => assert.fail("fallback"), {
+    daemon: () => ({
+      connected: true,
+      async request(method, options) {
+        calls.push([method, options.full]);
+        return null;
+      },
+    }),
+  });
+  await adapter.snapshot();
+  await adapter.snapshot({ full: false });
+  assert.deepEqual(calls, [
+    ["snapshot", true],
+    ["snapshot", false],
+  ]);
+});

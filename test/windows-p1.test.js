@@ -206,7 +206,9 @@ test("native capture preserves identity and metadata, failures give a sanitized 
       },
     });
     assert.equal(
-      fallback.captureMetadata(await fallback.frame()).physicalWidth,
+      fallback.captureMetadata(
+        await fallback.frame(events.length ? { aborted: false } : undefined),
+      ).physicalWidth,
       1000,
     );
   }

@@ -450,7 +450,7 @@ function windows(exec, win, capture, diagnostic) {
         }),
       };
     } catch {
-      signal?.throwIfAborted();
+      if (signal?.aborted) throw signal.reason ?? Error("Cancelled");
       diagnostic(
         "Windows native capture unavailable or failed. Falling back to PowerShell.",
       );
@@ -529,7 +529,13 @@ function createScreen({
   backend.activeWindowMetadata = activeWindowMetadata;
   const frame = backend.frame.bind(backend);
   const crop = backend.crop.bind(backend);
+  // Native RPC and child_process both require a real signal when supplied.
+  function captureSignal(signal) {
+    if (signal?.aborted) throw signal.reason ?? Error("Cancelled");
+    return signal instanceof AbortSignal ? signal : undefined;
+  }
   backend.crop = async (arg, signal) => {
+    signal = captureSignal(signal);
     const image = await crop(arg, signal);
     if (signal?.aborted) throw Error("Cancelled");
     if (image?.metadata)
@@ -576,7 +582,7 @@ function createScreen({
     return image;
   };
   backend.frame = async (signal) => {
-    const image = await freshFrame(signal);
+    const image = await freshFrame(captureSignal(signal));
     const key = fingerprint(image, coordinates.captureMetadata(image));
     backend.unchanged = previous === key;
     previous = key;

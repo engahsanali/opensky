@@ -16,3 +16,6 @@ coverage/
 preferences.json
 
 /app/controls/bin/opensky-win-daemon.exe
+.codex-*
+AGENT_LOG.md
+P3-SUMMARY.md

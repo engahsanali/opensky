@@ -103,6 +103,8 @@ function refresh() {
   $("carry").hidden = mode !== "paused";
   $("mark").hidden = !["working", "done"].includes(mode);
   $("mark").className = "st " + (mode === "done" ? "ok" : "go");
+  $("stop").title = tr(voice ? "Stop listening" : "Stop");
+  $("stop").setAttribute("aria-label", $("stop").title);
   $("stop").hidden = !(running || recording);
   // Typing works without a microphone. The button then sends what's written.
   const voiceOff = prefs?.wayland || prefs?.voice === false;
@@ -316,10 +318,6 @@ $("gear").onblur = () => {
   over = panel.matches(":hover");
   refresh();
 };
-function release() {
-  version++;
-  releaseDisplay();
-}
 function releaseDisplay() {
   displayVersion++;
   if (recorder?.state === "recording") recorder.stop();
@@ -330,12 +328,14 @@ function releaseDisplay() {
   opening = null;
 }
 function reset() {
-  release();
+  version++;
+  releaseDisplay();
   clearTimeout(audioTimer);
   context?.close();
   context = null;
   stream?.getTracks().forEach((t) => t.stop());
   stream = null;
+  if (voice && ["done", "paused"].includes(mode)) show("idle");
   voice = audioReady = busy = waiting = false;
   if (!["idle", "done", "paused"].includes(mode)) show("idle");
   refresh();
@@ -450,7 +450,16 @@ async function listenOnOpen() {
 // Typing instead of speaking goes into the bar and stops listening.
 function typeInstead(e) {
   const paused = mode === "paused";
-  if (!waiting && !paused && !(mode === "listening" && !said)) return;
+  if (
+    !waiting &&
+    !paused &&
+    !(
+      voice &&
+      ["idle", "done", "listening"].includes(mode) &&
+      (mode !== "listening" || !said)
+    )
+  )
+    return;
   if (e.metaKey || e.ctrlKey || e.altKey || [...e.key].length !== 1) return;
   if (e.key === " " && e.target.closest?.("button")) return;
   e.preventDefault();
@@ -469,6 +478,7 @@ $("carry").onclick = () => sky.send("next", "carry");
 document.onkeydown = (e) => {
   if (e.isComposing) return;
   if (e.key !== "Escape") return typeInstead(e);
+  if (voice) return sky.send("stop");
   if (!$("settings").hidden) settingsBack();
   else if (!$("sheet").hidden) {
     const { kind } = $("sheet").dataset;
@@ -613,7 +623,10 @@ sky.on("ui", async (name, data) => {
       show("working", data);
       break;
     case "listening":
-      if (voice) show("listening");
+      if (voice) {
+        if ($("sheet").dataset.kind === "notice") closeSheet();
+        show("listening");
+      }
       break;
     case "answering": {
       clearTimeout(startErrorTimer);
@@ -660,7 +673,7 @@ sky.on("ui", async (name, data) => {
       reset();
       break;
     case "release":
-      release();
+      releaseDisplay();
       break;
     case "cancel":
       if (recorder?.state === "recording") recorder.stop();

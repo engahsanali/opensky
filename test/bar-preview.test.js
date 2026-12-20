@@ -451,3 +451,40 @@ test("the bar takes a new request after someone took over", async () => {
   assert.equal(heard.get("prompt").value, "h");
   assert.deepEqual(heard.sent, [["stop"]]);
 });
+
+test("display release cannot silence a running microphone", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { submit, processors, sent, ui, get } = loadBar();
+  await submit();
+  await ui("release");
+  const data = new ArrayBuffer(960);
+  processors[0].port.onmessage({ data });
+  assert.deepEqual(sent, [["audio", data]]);
+  assert.equal(get("stop").title, "Stop listening");
+  await ui("reset");
+});
+
+test("stopping a paused voice session restores the microphone button", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { submit, ui, get } = loadBar();
+  await submit();
+  await ui("end", { kind: "paused", text: "Paused" });
+  await ui("reset");
+  assert.equal(get("go").hidden, false);
+});
+
+test("Escape and typing stop voice after a reply or missed speech", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  for (const kind of ["reply", "missed"]) {
+    const { submit, ui, key, sent } = loadBar();
+    await submit();
+    await ui("end", { kind, text: "Try again" });
+    key({
+      key: kind === "reply" ? "Escape" : "a",
+      target: {},
+      preventDefault() {},
+    });
+    assert.deepEqual(sent, [["stop"]]);
+    await ui("reset");
+  }
+});

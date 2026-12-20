@@ -141,6 +141,22 @@ function desktop(t, { locale = "en", gap = 8 } = {}) {
         return child;
       },
     },
+    "./local-vision": class {
+      constructor(_, callbacks) {
+        Object.assign(this, callbacks);
+        state.clients.push(this);
+        this.blocks = 0;
+      }
+      audio() {
+        this.blocks++;
+      }
+      voiceReady() {
+        return state.ready;
+      }
+      close() {
+        this.closed = true;
+      }
+    },
     "./native": driver,
     "./visibility": {
       ...visibility,
@@ -159,7 +175,7 @@ function desktop(t, { locale = "en", gap = 8 } = {}) {
         },
     },
     "./controls/review": {
-      reviewing: () => false,
+      reviewing: () => !!state.review,
       patchMatches: (a, b) => a === b,
       async approve(_, __, { onShortcut }) {
         state.asked = true;
@@ -194,6 +210,14 @@ function desktop(t, { locale = "en", gap = 8 } = {}) {
           guard.saw(frame, guard.hands());
           await guard.observe(frame);
         },
+        continuous() {
+          state.clients = [];
+          config.provider = "ollama";
+          live = null;
+          answer = { audio: () => state.answered = true };
+          return startListening(epoch, false);
+        },
+        audio: bytes => ipcMain.emit("audio", {}, bytes),
         listen: (automatic = false) => startListening(epoch, automatic),
         barFocused: () => barFocused(),
         barTyped: (input) => barTyped(input),
@@ -697,4 +721,114 @@ test("a pause reads the same in every language", async (t) => {
     assert.equal(notice.right.act, "carry");
     assert.doesNotMatch(notice.text, /target|Ask again/);
   }
+});
+
+test("continuous voice survives replies, misses and pauses and isolates review audio", async (t) => {
+  const desk = desktop(t);
+  await desk.api.continuous();
+  const [client] = desk.clients;
+  const block = Buffer.alloc(960, 12);
+  client.status("Thinking…");
+  desk.api.audio(block);
+  assert.equal(client.blocks, 1);
+  desk.review = true;
+  desk.api.audio(block);
+  assert.equal(desk.answered, true);
+  assert.equal(client.blocks, 1);
+  desk.review = false;
+  client.done("First reply");
+  client.missed();
+  client.done("Paused · The target changed. Ask again.");
+  assert.equal(desk.api.voice, true);
+  assert.deepEqual(ends(desk), ["reply", "missed", "notice"]);
+  desk.api.stop();
+  desk.api.audio(block);
+  assert.equal(desk.api.voice, false);
+  assert.equal(client.blocks, 1);
+});
+test("fresh speech reconnects a failed client once and preserves onset until ready", async (t) => {
+  const desk = desktop(t);
+  await desk.api.continuous();
+  const [first] = desk.clients;
+  first.close();
+  first.error("Disconnected. Try again.");
+  assert.equal(desk.api.voice, true);
+  const gate = Promise.withResolvers();
+  desk.ready = gate.promise;
+  for (let i = 0; i < 20; i++) desk.api.audio(Buffer.alloc(960));
+  assert.equal(desk.clients.length, 1);
+  for (let i = 0; i < 6; i++) desk.api.audio(Buffer.alloc(960, 12));
+  const next = desk.clients[1];
+  assert.equal(next.blocks, 0);
+  gate.resolve();
+  await new Promise(setImmediate);
+  assert.ok(next.blocks >= 6);
+  first.error("Check your API key.");
+  first.done("Stale reply");
+  assert.equal(desk.api.voice, true);
+  assert.deepEqual(ends(desk), ["notice"]);
+  next.done("Second reply");
+  next.error("Needs more credits.");
+  assert.equal(desk.api.voice, false);
+});
+
+test("Stop while reconnecting discards every pending block", async (t) => {
+  const desk = desktop(t);
+  await desk.api.continuous();
+  desk.clients[0].error("Network timed out.");
+  const gate = Promise.withResolvers();
+  desk.ready = gate.promise;
+  for (let i = 0; i < 5; i++) desk.api.audio(Buffer.alloc(960, 12));
+  desk.api.stop();
+  gate.resolve();
+  await new Promise(setImmediate);
+  assert.equal(desk.clients[1].blocks, 0);
+  assert.equal(desk.api.voice, false);
+});
+test("a final local stop transcript ends listening before model submission", async (t) => {
+  const desk = desktop(t);
+  await desk.api.continuous();
+  const client = desk.clients[0];
+  assert.equal(client.workflow("Stop."), "Stopped");
+  assert.equal(desk.api.voice, false);
+});
+
+test("a temporary provider outage during startup allows fresh speech", async (t) => {
+  const desk = desktop(t);
+  desk.ready = Promise.reject(Error("Connection timed out."));
+  const session = await desk.api.continuous();
+  assert.equal(session.rate, 24000);
+  assert.equal(desk.api.voice, true);
+  desk.ready = Promise.resolve();
+  for (let i = 0; i < 5; i++) desk.api.audio(Buffer.alloc(960, 12));
+  await new Promise(setImmediate);
+  assert.equal(desk.clients[1].blocks, 5);
+  desk.api.stop();
+});
+test("expired reconnect never submits a late or truncated command", async (t) => {
+  const desk = desktop(t);
+  await desk.api.continuous();
+  desk.clients[0].error("Network timed out.");
+  const gate = Promise.withResolvers();
+  desk.ready = gate.promise;
+  for (let i = 0; i < 120; i++) desk.api.audio(Buffer.alloc(960, 12));
+  gate.resolve();
+  await new Promise(setImmediate);
+  assert.equal(desk.clients.length, 2);
+  assert.equal(desk.clients[1].blocks, 0);
+  assert.equal(desk.api.voice, true);
+  desk.api.stop();
+});
+
+test("a transient rate limit keeps listening, invalid credentials end the session", async (t) => {
+  const desk = desktop(t);
+  await desk.api.continuous();
+  desk.clients[0].error(
+    "Rate limit or quota reached. Check your usage and try again.",
+  );
+  assert.equal(desk.api.voice, true);
+  for (let i = 0; i < 5; i++) desk.api.audio(Buffer.alloc(960, 12));
+  await new Promise(setImmediate);
+  desk.clients[1].error("Check your API key.");
+  assert.equal(desk.api.voice, false);
 });
