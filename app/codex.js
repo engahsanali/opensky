@@ -17,7 +17,7 @@ const {
 const { complete } = require("./complete");
 const { ready, useWhisper } = require("./local-services");
 const { instructions } = require("./realtime");
-const { Speech, noTranscript } = require("./speech");
+const { voiceSpeech, noTranscript } = require("./speech");
 const { takeProviderEnvironment } = require("./providers");
 const {
   connectorPath,
@@ -218,20 +218,12 @@ class Subscription {
         if (this.generation === g) this.fail(e.message);
       });
     };
-    this.speech = new Speech(
-      () => {
-        this.interrupt();
-        this.status("Listening…");
-      },
-      (url, pending) => {
-        const g = this.generation;
-        this.ask(null, url, pending).catch((e) => {
-          if (g === this.generation) this.fail(e.message);
-        });
-      },
-      this.prepare,
-      this.rate,
-    );
+    this.speech = voiceSpeech(this, (url, pending) => {
+      const g = this.generation;
+      this.ask(null, url, pending).catch((e) => {
+        if (g === this.generation) this.fail(e.message);
+      });
+    });
     if (this.localVoice) {
       this.shortcuts ??= new LocalCommands();
       this.request ??= fetch;
@@ -322,6 +314,8 @@ class Subscription {
       this.voiceTurn = null;
       if (!text) return noTranscript(this);
       this.partial?.(text);
+      const continuation = this.continuation?.(text);
+      if (continuation) return this.ask(continuation);
       const workflow = this.workflow?.(text);
       if (workflow) {
         const result = await workflow;
@@ -361,6 +355,7 @@ class Subscription {
         ? { type: "audio", url: audio }
         : { type: "text", text, text_elements: [] },
     ];
+    this.traceTurn?.()?.mark("model_start");
     const stopRoundtrip = telemetry.timer("provider_roundtrip_ms");
     const { turn } = await this.server.request("turn/start", {
       threadId: this.threadId,
@@ -397,6 +392,7 @@ class Subscription {
       active.stopRoundtrip = null;
     }
     if (method === "item/tool/call") {
+      this.traceTurn?.()?.mark("first_tool_call");
       if (active.pending || id == null || active.seen?.has(id))
         throw Error("Paused · Duplicate or overlapping tool request.");
       (active.seen ??= new Set()).add(id);
@@ -501,6 +497,7 @@ class Subscription {
     this.generation++;
     this.voiceTurn?.abort();
     this.voiceTurn = null;
+    this.speech.cancelDecode();
     this.speech.reset();
     if (this.current) this.abort(this.current.id);
     this.current = null;
@@ -508,6 +505,7 @@ class Subscription {
   }
   close() {
     this.closed = true;
+    this.speech.cancelDecode();
     this.generation++;
     this.voiceTurn?.abort();
     this.voiceTurn = null;

@@ -2,7 +2,7 @@ const childProcess = require("node:child_process");
 const { randomBytes } = require("node:crypto");
 const { existsSync } = require("node:fs");
 const { createServer } = require("node:net");
-const { join } = require("node:path");
+const { join, resolve } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { wave } = require("./speech");
 
@@ -72,18 +72,31 @@ class PackagedServer {
     }
     throw failure ?? Error("Opensky is closing.");
   }
-  async open(program) {
+  async open(program, folder = this.folder(), gpu = false) {
     const port = await freePort();
     if (this.closed) throw Error("Opensky is closing.");
     // Web pages can send requests to a local port, so the path is a secret.
     const path = "/" + randomBytes(16).toString("hex");
     const url = "http://127.0.0.1:" + port + path;
-    const child = this.spawn(join(this.dir, program), this.args(port, path), {
-      cwd: this.folder(),
-      windowsHide: true,
-      // The server exits when this pipe closes, even if Opensky crashes.
-      stdio: ["pipe", "ignore", "ignore"],
-    });
+    const child = this.spawn(
+      join(gpu ? folder : this.dir, program),
+      this.args(port, path, gpu),
+      {
+        cwd: folder,
+        ...(gpu
+          ? {
+              env: {
+                SystemRoot: process.env.SystemRoot,
+                TEMP: process.env.TEMP,
+                TMP: process.env.TMP,
+              },
+            }
+          : {}),
+        windowsHide: true,
+        // The server exits when this pipe closes, even if Opensky crashes.
+        stdio: ["pipe", "ignore", "ignore"],
+      },
+    );
     this.child = child;
     const controller = new AbortController();
     const exited = new Promise((_, reject) => {
@@ -148,17 +161,48 @@ class PackagedServer {
 }
 
 class WhisperServer extends PackagedServer {
+  constructor(dir, options = {}) {
+    super(dir, options);
+    const folder = options.gpuDir || process.env.OPENSKY_WHISPER_GPU_DIR;
+    if (this.platform === "win32" && folder) this.gpuDir = resolve(folder);
+  }
+  retireGpu() {
+    if (this.closed || this.selected !== "gpu") return false;
+    this.selected = null;
+    this.url = null;
+    this.child?.kill();
+    return true;
+  }
+  get backend() {
+    return this.url ? this.selected : null;
+  }
+  async launch() {
+    const folder = this.gpuDir;
+    // A crash after warmup should also retire this binary for the session.
+    this.gpuDir = null;
+    if (folder && existsSync(join(folder, "whisper-server.exe"))) {
+      this.selected = "gpu";
+      try {
+        return await this.open("whisper-server.exe", folder, true);
+      } catch (error) {
+        if (this.closed) throw error;
+      }
+    }
+    this.selected = "cpu";
+    return super.launch();
+  }
   available() {
     return files(this.platform).every((name) =>
       existsSync(join(this.dir, name)),
     );
   }
-  args(port, path) {
+  args(port, path, gpu) {
     // Use a relative model path. The server can't open one that contains
     // characters outside the Windows code page, like some account names.
     return [
       ["--host", "127.0.0.1", "--port", String(port)],
-      ["--request-path", path, "--model", model],
+      ["--request-path", path],
+      gpu ? ["-m", resolve(this.dir, model)] : ["--model", model],
     ].flat();
   }
   async warm(url, options) {

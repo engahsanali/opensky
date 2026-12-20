@@ -31,6 +31,62 @@ function noTranscript(client) {
 // Only local speech can wait this long, because it knows the words by then and
 // doesn't keep a finished command waiting.
 const thinkingBlocks = 45;
+function incomplete(text) {
+  return (
+    !text.trim() ||
+    /\b(?:and|then|or|but|to|for|with|the|a|an|in|on|at|of|um+|uh+|so|because|if|from|into|my|your|that|this|by|about|please|like|erm)\b[\s,.!?…]*$/i.test(
+      text,
+    )
+  );
+}
+function clearCommand(text) {
+  return (
+    !incomplete(text) &&
+    /^(?:please )?(?:(?:open|launch|close|switch to|show me|summarize|describe|refresh|reload|minimize|maximize) (?:the )?[\p{L}\d]+(?: [\p{L}\d]+){0,4}|(?:stop|cancel|abort|never ?mind|quit|halt))[.!?]?$/iu.test(
+      text.trim(),
+    )
+  );
+}
+const { classify } = require("./step-ledger");
+function voiceSpeech(client, submit) {
+  let paused = false,
+    decoding;
+  const speech = new Speech(
+    () => {
+      decoding?.abort();
+      paused = !!(speech.recognize && client.pauseTask?.());
+      if (!paused) client.interrupt();
+      client.beginSpeech?.(paused);
+      client.status("Listening…");
+    },
+    async (audio, pending) => {
+      if (!paused) return submit(audio, pending);
+      const controller = (decoding =
+        pending?.controller ?? new AbortController());
+      try {
+        const text = await speech.transcript(audio, controller.signal, pending);
+        if (controller.signal.aborted || client.closed) return;
+        decoding = null;
+        const outcome = classify(text || "");
+        client.steer(outcome, text);
+      } catch (error) {
+        if (!controller.signal.aborted && !client.closed)
+          client.fail(error.message);
+      }
+    },
+    () => {
+      if (!paused) client.prepare?.();
+    },
+    client.rate,
+  );
+  speech.cancelDecode = () => {
+    decoding?.abort();
+    decoding = null;
+  };
+  speech.trace = () => client.traceTurn?.();
+  speech.prefetch = client.prefetch;
+  return speech;
+}
 class Speech {
   constructor(start, submit, prepare, rate = 24000) {
     this.rate = rate;
@@ -76,6 +132,15 @@ class Speech {
         if (this.partialRequest === request) this.partialRequest = null;
       });
   }
+  async decode(audio, signal) {
+    const trace = this.trace?.();
+    trace?.mark("whisper_start");
+    try {
+      return await this.recognize(audio, signal);
+    } finally {
+      if (!signal.aborted) trace?.mark("whisper_end");
+    }
+  }
   async transcript(audio, signal, pending) {
     if (pending) {
       const text = await pending.result;
@@ -86,14 +151,14 @@ class Speech {
       if (error && (last || error.cause?.name === "TimeoutError")) throw error;
       if (text || last) return text;
     }
-    return this.recognize(audio, signal);
+    return this.decode(audio, signal);
   }
   // Turn what was said so far into text, on this computer only.
   hear(last) {
     const controller = new AbortController();
     const pending = { controller, last };
     this.pending = pending;
-    pending.result = this.recognize(
+    pending.result = this.decode(
       wave(Buffer.concat(this.parts), this.rate),
       controller.signal,
     )
@@ -121,11 +186,17 @@ class Speech {
     if (!pending.settled || pending.stale) return;
     const { text, error, last } = pending;
     if (text) {
-      if (this.complete(text)) this.end(true);
-    } else if (last || error?.cause?.name === "TimeoutError") this.end();
+      if (this.complete(text) && (!this.decodeAt || !incomplete(text)))
+        this.end(true);
+      else if (this.decodeAt && this.quiet >= 20 && clearCommand(text))
+        this.end();
+    } else if (this.decodeAt && !error) return;
+    else if (last || error?.cause?.name === "TimeoutError") this.end();
     else this.hear(true);
   }
   end(command) {
+    this.trace?.()?.mark("speech_end");
+    this.trace?.()?.endpoint(this.quiet * 20);
     if (this.pending?.stale) this.discardTranscript();
     // The submitted turn now owns cancellation of the local request.
     const { pending } = this;
@@ -138,6 +209,7 @@ class Speech {
     this.submit(audio, pending);
   }
   reset() {
+    this.prefetchBlocks = 4;
     this.discardTranscript();
     this.discardPartial();
     this.partialBlocks = 0;
@@ -164,6 +236,8 @@ class Speech {
       }
     } else {
       this.loud = loud ? this.loud + 1 : 0;
+      if (this.prefetch && ++this.prefetchBlocks % 18 === 0 && this.quiet < 13)
+        this.prefetch();
       // Later in a pause, a short noise isn't the speaker going on. In case it
       // was a word after all, the whole clip is transcribed again at the end.
       const talking = loud && (this.quiet < this.pauseBlocks || this.loud >= 4);
@@ -184,7 +258,7 @@ class Speech {
         this.attempts++;
         this.hear(true);
       }
-      // Only Whisper can start early. Keep every action, screenshot and remote
+      // Local capture and Whisper can start early. Keep every action and remote
       // request behind the end of speech. Limit repeat work on the local
       // server during longer dictation.
       if (
@@ -204,4 +278,11 @@ class Speech {
     }
   }
 }
-module.exports = { Speech, wave, isLoud, noTranscript };
+module.exports = {
+  voiceSpeech,
+  clearCommand,
+  Speech,
+  wave,
+  isLoud,
+  noTranscript,
+};

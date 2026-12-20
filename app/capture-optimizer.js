@@ -1,5 +1,5 @@
 const { hash } = require("node:crypto");
-const { metadata, validateCapture } = require("./coordinates");
+const { metadata, validateCapture, captureMetadata } = require("./coordinates");
 const telemetry = require("./telemetry");
 // Capture IDs and timestamps change even when the pixels and their meaning don't.
 function fingerprint(bytes, m = {}, windowId = m.windowId) {
@@ -79,7 +79,54 @@ function activeWindowMetadata(frame, window) {
     windowId: window.id,
   });
 }
+class SpeechFrames {
+  serial = 0;
+  clear() {
+    this.serial++;
+    this.latest = null;
+  }
+  async sample(read, window) {
+    if (this.pending) return;
+    const id = ++this.serial;
+    this.pending = true;
+    try {
+      const key = window(),
+        time = Date.now();
+      if (!key) return;
+      const frame = await read({ prefetch: id });
+      if (id === this.serial && frame && key === window())
+        this.latest = {
+          id,
+          time,
+          key,
+          frame,
+          signature: fingerprint(frame, captureMetadata(frame)),
+        };
+    } catch {
+      this.latest = null;
+    } finally {
+      this.pending = false;
+    }
+  }
+  async take(read, window, trace) {
+    const old = this.latest;
+    this.clear();
+    if (!old || Date.now() - old.time > 650 || old.key !== window())
+      return read();
+    const fresh = await read({ validate: old.id });
+    if (old.key !== window()) return read();
+    if (
+      Date.now() - old.time <= 650 &&
+      old.signature === fingerprint(fresh, captureMetadata(fresh))
+    ) {
+      trace?.hit();
+      return old.frame;
+    }
+    return fresh;
+  }
+}
 module.exports = {
+  SpeechFrames,
   fingerprint,
   createOptimizer,
   cropMetadata,

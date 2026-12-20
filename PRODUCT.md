@@ -408,9 +408,15 @@ On a Mac and on Windows, voice works as soon as you install Opensky. A speech pr
 
 **Why it feels quick.** Opensky starts turning your words into text during the short pause at the end of your sentence. If you keep talking, it throws that away and waits. A built-in command such as “Scroll down” can run in [about a quarter of a second](docs/fast-voice.md).
 
-Desktop dictation skips interim previews to keep the local decoder free. It starts decoding at 260 ms of silence (220 ms on Fast), waits at least 260 ms before accepting a command and discards the candidate if speech resumes. After a false start it waits for the full pause. Auto can reuse a detected language for two more clips in this connection. Empty results clear the hint. A language switch may take two clips to register. Choose a specific language for immediate switching.
+Desktop dictation skips interim previews to keep the local decoder free. It starts decoding at 260 ms of silence (220 ms on Fast), waits at least 260 ms before accepting a command and discards the candidate if speech resumes. After a false start it waits for the full pause. Auto can reuse a detected language for two more clips in this connection. Empty results clear the hint. A weak cached result or a detected language mismatch triggers a fresh Auto pass on the same clip. A language switch may take two clips to register. Choose a specific language for immediate switching.
 
-**When it thinks you’re done.** If your words are already a whole built-in command, Opensky runs it right away. Otherwise it gives you 0.9 seconds to go on, because you may be looking for the right word. If the AI gets a voice clip instead, Opensky can’t tell, so it waits a fixed 0.36 seconds, or 0.26 with **Fast**.
+**When it thinks you’re done.** If your words are already a whole built-in command, Opensky runs it right away. A short, complete request such as “Summarize the page” can finish after 0.4 seconds. Other phrases, including trailing fillers and conjunctions, keep the 0.9 second thinking pause. If the AI gets a voice clip instead, Opensky can’t tell, so it waits a fixed 0.36 seconds, or 0.26 with **Fast**.
+
+On Windows, Opensky can launch a trusted local GPU build from `whisper-gpu/whisper-server.exe` in the app data folder or from `OPENSKY_WHISPER_GPU_DIR`. Only install binaries and DLLs you trust. It uses the bundled model and falls back to the bundled CPU server on failure.
+
+During desktop speech, Opensky can prepare a local screenshot about every 360 ms. It checks the foreground window and fresh pixels before reuse. Built-in commands still send no pictures to the model. With local transcription on ChatGPT and Chat Completions, speaking during a task holds upcoming input. Noise releases the hold, stop commands end listening, and corrections redirect the request. Carry on includes recent action summaries from memory and asks the model to inspect the screen. No input is retried automatically.
+
+Local timing records in `telemetry/turns.jsonl` under app data include stage times, model and voice settings, backend, interruption outcome and step count. The file keeps at most 500 turns or 1 MiB. It contains no speech, screen contents, window titles or action text.
 
 ### Rules
 

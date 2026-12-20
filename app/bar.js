@@ -324,6 +324,7 @@ function releaseDisplay() {
   display?.getTracks().forEach((t) => t.stop());
   display = null;
   video.srcObject = null;
+  prefetched = null;
   frameCanvas.width = 0;
   opening = null;
 }
@@ -516,6 +517,7 @@ function capture() {
   });
   return opening;
 }
+let prefetched;
 const frameCanvas = document.createElement("canvas");
 async function media(kind, arg, fresh = false) {
   if (fresh) {
@@ -565,8 +567,30 @@ async function media(kind, arg, fresh = false) {
     c.height,
   );
   const start = performance.now();
+  // Only reuse JPEG encoding after comparing every scaled pixel.
+  let pixels;
+  if (kind === "frame" && (arg?.prefetch || arg?.validate)) {
+    pixels = new Uint32Array(
+      c.getContext("2d").getImageData(0, 0, width, height).data.buffer,
+    );
+    const old = prefetched;
+    prefetched = null;
+    if (
+      old &&
+      arg.validate === old.id &&
+      old.width === width &&
+      old.pixels.length === pixels.length
+    ) {
+      let i = 0;
+      while (i < pixels.length && pixels[i] === old.pixels[i]) i++;
+      if (i === pixels.length)
+        return { image: old.image, encodeMs: performance.now() - start };
+    }
+  }
   const image =
     kind === "crop" ? c.toDataURL() : c.toDataURL("image/jpeg", 0.78);
+  if (pixels && arg.prefetch)
+    prefetched = { id: arg.prefetch, width, pixels, image };
   return { image, encodeMs: performance.now() - start };
 }
 function record(seconds) {
@@ -676,6 +700,7 @@ sky.on("ui", async (name, data) => {
       releaseDisplay();
       break;
     case "cancel":
+      prefetched = null;
       if (recorder?.state === "recording") recorder.stop();
       break;
     case "media":

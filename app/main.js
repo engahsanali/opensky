@@ -1,5 +1,22 @@
 const { executionProfile } = require("./profiles");
 const telemetry = require("./telemetry");
+const { StepLedger } = require("./step-ledger");
+const { SpeechFrames } = require("./capture-optimizer");
+const speechFrames = new SpeechFrames();
+let ledger = new StepLedger(),
+  turnTrace,
+  newTrace,
+  taskActive = false;
+function endTrace() {
+  turnTrace?.finish(whisper?.backend);
+  turnTrace = null;
+  speechFrames.clear();
+}
+function startTrace(client) {
+  endTrace();
+  turnTrace = newTrace?.(client);
+}
+
 const coordinates = require("./coordinates");
 const {
   app,
@@ -225,7 +242,11 @@ const packagedPrograms = (name) =>
       );
 function packagedWhisper() {
   if (linux || process.env.OPENSKY_WHISPER_PORT) return;
-  const server = new WhisperServer(packagedPrograms("whisper"));
+  const server = new WhisperServer(packagedPrograms("whisper"), {
+    gpuDir:
+      process.env.OPENSKY_WHISPER_GPU_DIR ||
+      path.join(app.getPath("userData"), "whisper-gpu"),
+  });
   server.incomplete = !server.available();
   // From source, people may not have built it. An installed app always has it.
   if (server.incomplete && !app.isPackaged) return;
@@ -1137,7 +1158,9 @@ const sharing = createShare(async () => {
 });
 function cancel() {
   optimizer.clear();
-  // Whisper interrupts at speech onset, before we know the next command.
+  ledger.release();
+  taskActive = false;
+  endTrace();
   guard.reset(numbers.active);
   disarm();
   epoch++;
@@ -1172,6 +1195,8 @@ function listeningTip() {
     : tr("Opensky · Listening");
 }
 function finish(message, kind = "done") {
+  taskActive = false;
+  endTrace();
   optimizer.clear();
   if (guard.unverified || guard.unverifiedClick) {
     kind = "notice";
@@ -1528,6 +1553,14 @@ async function act(steps, localOnly = false) {
     throw Error("Paused. Use one action at a time.");
   if (!steps.every((s) => ["label", "line", "box", "wait"].includes(s.action)))
     acted = true;
+  if (!localOnly && ledger.checkpoint) {
+    const pending = ledger.remaining(steps);
+    if (pending.length !== steps.length && batches.semantic(steps))
+      return "Replayed controls withheld. Inspect fresh control references before continuing.";
+    steps = pending;
+    if (!steps.length)
+      return "Already completed. Inspect the screen and continue without repeating these actions.";
+  }
   return runBatch(steps, localOnly);
 }
 // A workflow resolves names as the desktop changes. Keep ownership of the
@@ -1569,15 +1602,29 @@ async function execute(steps, localOnly, resolveStep) {
   disarm();
   if (!localOnly) shortcuts.reset();
   const token = epoch;
+  const task = ledger;
+  const frame = guard.observation?.frame;
+  const onInput = () => turnTrace?.mark("first_input");
+  const onExecuted = (step, outcome) => {
+    if (token !== epoch) return;
+    const entry = task.record(step, frame, outcome);
+    turnTrace?.step();
+    return entry;
+  };
   const { signal } = guard;
   const bounds = compositor ? await driver.monitor() : primary().bounds;
   let last = await cursor(),
     result = "";
   const check = async (reviewed = false) => {
+    if (task.hold) await task.wait();
     if (token !== epoch) throw Error("Cancelled");
     // The question just closed. Its app may not have the keyboard back yet.
     if (reviewed && process.platform === "win32") await inFront(() => check());
     const current = await cursor();
+    if (task.hold) {
+      await task.wait();
+      return check(reviewed);
+    }
     if (reviewed && !ownPointer) last = current;
     if (token !== epoch) throw Error("Cancelled");
     if (tookMouse(last, current) || bar.isFocused() || driver.typing())
@@ -1591,6 +1638,8 @@ async function execute(steps, localOnly, resolveStep) {
     batches.semantic(steps)
   ) {
     const outcome = await batches.executeBatch(steps, {
+      onInput,
+      onExecuted,
       guard,
       check,
       profile: config.profile,
@@ -1607,6 +1656,7 @@ async function execute(steps, localOnly, resolveStep) {
     return JSON.stringify(outcome);
   }
   for (const [index, step] of steps.entries()) {
+    if (task.hold) await check();
     let s = step;
     if (resolveStep) {
       await check();
@@ -1673,6 +1723,7 @@ async function execute(steps, localOnly, resolveStep) {
           }),
         );
     if (token !== epoch) throw Error("Cancelled");
+    if (task.hold) await check();
     let arrived = false;
     // What the person does from here on isn't part of this step. `own` is what
     // Opensky is about to add to the counts. A Mac counts its shortcuts too.
@@ -1689,10 +1740,19 @@ async function execute(steps, localOnly, resolveStep) {
           .some(({ action }) => action === "type" || action === "press"),
       };
     };
+    const checkedAt = task.pauses;
     const clicking = async (place) => {
+      if (task.hold) await check();
+      if (!localOnly && checkedAt !== task.pauses) {
+        await guard.recheck(before, s);
+        await check();
+        guard.assertCurrent(before);
+      }
+      signal.throwIfAborted();
       const double = a === "double_click" ? 2 : 1;
       // Windows tells that a button went down, not how often.
       starts({ clicks: mac ? double : 1 });
+      onInput();
       await telemetry.measure("input_ms", () =>
         driver.click(place, a === "right_click" ? "right" : "left", double),
       );
@@ -1702,6 +1762,10 @@ async function execute(steps, localOnly, resolveStep) {
     starts({ strokes: mac && a === "press" ? 1 : 0 });
     const stays = !localOnly && target ? guard.stays() : null;
     const verify = async () => {
+      const entry = onExecuted(
+        s,
+        localOnly || a === "move" ? "completed" : "uncertain",
+      );
       if (localOnly) return;
       if (token !== epoch) throw Error("Cancelled");
       if (a === "move") return guard.hover(s, before);
@@ -1712,9 +1776,12 @@ async function execute(steps, localOnly, resolveStep) {
           hand,
         }),
       );
+      if (entry && !guard.unverified && !guard.unverifiedClick)
+        entry.outcome = "completed";
       if (feedback) result = [result, feedback].filter(Boolean).join(" ");
     };
     if (before.pressed) {
+      onInput();
       Object.assign(hand, before.hands);
       tapPointer();
       await delay(55);
@@ -1724,6 +1791,7 @@ async function execute(steps, localOnly, resolveStep) {
     }
     if (["label", "box", "line"].includes(a)) {
       mark(s);
+      onExecuted(s);
       continue;
     }
     if (a === "copy_region") {
@@ -1739,6 +1807,7 @@ async function execute(steps, localOnly, resolveStep) {
         },
       );
       await clipboard.write([new ClipboardItem({ "image/png": image })]);
+      onExecuted(s);
       result = localOnly ? tr("Screenshot copied") : "Screenshot copied";
       continue;
     }
@@ -1751,12 +1820,14 @@ async function execute(steps, localOnly, resolveStep) {
         "Opensky-" + Date.now() + ".webm",
       );
       await fs.promises.writeFile(file, Buffer.from(data));
+      onExecuted(s);
       result = localOnly
         ? tr(mac ? "Saved to Movies" : "Saved to Videos")
         : "Saved " + path.basename(file);
       continue;
     }
     if (a === "open") {
+      onInput();
       await openProgram(s.text);
       if (!localOnly) await delay(220);
       await verify();
@@ -1806,6 +1877,7 @@ async function execute(steps, localOnly, resolveStep) {
             ),
         };
     }
+    if (a === "move" || a === "scroll") onInput();
     if (ownPointer && (a === "move" || pointerInput)) {
       // Without a place, it means where the person is pointing.
       const at = p || (await check());
@@ -1875,11 +1947,13 @@ async function execute(steps, localOnly, resolveStep) {
         globalShortcut.isRegistered("Escape");
       if (sendEscape) globalShortcut.unregister("Escape");
       try {
+        onInput();
         await telemetry.measure("input_ms", () => driver.press(s.text, signal));
       } finally {
         if (sendEscape && token === epoch && (busy || voice)) watchEscape();
       }
     }
+    if (a === "type") onInput();
     if (a === "type" && driver.gnome && !(await driver.typable(s.text)))
       // Terminals paste from the selection, other apps from the clipboard.
       await paste(s.text, {
@@ -2037,7 +2111,47 @@ function connect() {
       settled = delay(55);
     }
   }
+  const signature = () =>
+    driver.windowSignature?.() ?? (mac ? frontWindow() : null);
   const client = new Client(key, {
+    traceTurn: () => turnTrace,
+    beginSpeech(paused) {
+      if (!paused) startTrace(client);
+      turnTrace?.mark("speech_start");
+    },
+    pauseTask() {
+      if (!busy || !request || !taskActive || live !== client || reviewing())
+        return false;
+      ledger.pause();
+      return true;
+    },
+    steer(outcome, text) {
+      if (live !== client || !ledger.hold) return;
+      turnTrace?.barge(outcome);
+      if (outcome === "stop") return stop();
+      if (outcome === "resume") {
+        ledger.release();
+        progress("Thinking…");
+        return;
+      }
+      const local =
+        isWorkflow(request) ||
+        !!shortcuts.peek(request, config.language) ||
+        shortcuts.peek(text, config.language) ||
+        isWorkflow(text) ||
+        numberCommand(text, numbers.active, config.language) !== undefined;
+      const prompt = local ? text : ledger.resume(request, text);
+      request = local ? text : request + "\nCorrection: " + text;
+      if (local) {
+        ledger.release();
+        ledger = new StepLedger();
+      }
+      run(prompt);
+    },
+    prefetch() {
+      if (live !== client || reviewing() || ledger.hold || !voice) return;
+      speechFrames.sample((arg) => media("frame", arg), signature);
+    },
     prepare,
     tr: trace,
     provider: mode,
@@ -2064,11 +2178,23 @@ function connect() {
       .join("\n"),
     cancel,
     shortcuts,
+    continuation(text) {
+      taskActive = true;
+      if (
+        request &&
+        ledger.count &&
+        /^(?:carry on|resume|continue)$/i.test(text.trim()) &&
+        !isWorkflow(request) &&
+        !shortcuts.peek(request, config.language)
+      )
+        return ledger.resume(request);
+    },
     workflow: (text) => {
       if (voice && /^stop(?: listening)?[.!?]*$/i.test(text.trim())) {
         stop();
         return "Stopped";
       }
+      ledger = new StepLedger();
       request = text;
       acted = false;
       return isWorkflow(text) ? runWorkflow(text, true) : undefined;
@@ -2103,6 +2229,13 @@ function connect() {
     // After doing something, a few words are enough. An answer stays open.
     done: (message) => {
       if (live !== client) return;
+      if (ledger.hold) {
+        const token = epoch;
+        ledger.wait().then(() => {
+          if (token === epoch) client.done(message);
+        });
+        return;
+      }
       if (message.startsWith("Paused · ")) return voiceProblem(message);
       finish(
         tr(message),
@@ -2141,8 +2274,17 @@ function connect() {
       // A picture from a moment ago comes with the counts from back then.
       const { frame, hands } = (background !== true && guard.takeFrame()) || {
         hands: guard.hands(),
-        frame: await media("frame"),
+        frame:
+          background === true
+            ? await media("frame")
+            : await speechFrames.take(
+                (arg) => media("frame", arg),
+                signature,
+                turnTrace,
+              ),
       };
+      if (token === epoch && background !== true && frame)
+        turnTrace?.mark("frame_ready");
       if (token === epoch && (background !== true || working))
         guard.saw(frame, hands);
       return token === epoch && count === reviewCount() && !reviewing()
@@ -2421,6 +2563,7 @@ ipcMain.on("command", (event, input) => {
   if (!input.trim()) return;
   if (waylandOnly) return waylandCommand(event, input);
   if (voice) stop();
+  ledger = new StepLedger();
   request = input;
   return run(input);
 });
@@ -2459,9 +2602,11 @@ ipcMain.on("next", (event, act, updateRequest) => {
   const local =
     shortcuts.match(request, config.language) || isWorkflow(request);
   run(
-    act === "retry" || local
+    local || (act === "retry" && !ledger.count)
       ? request
-      : "Carry on with this request. Part of it may already be done, so look at the screen first: " +
+      : ledger.count
+        ? ledger.resume(request)
+        : "Carry on with this request. Part of it may already be done, so look at the screen first: " +
           request,
   );
 });
@@ -2484,6 +2629,13 @@ async function run(input) {
   }
   if (live) live.interrupt();
   else cancel();
+  taskActive = true;
+  startTrace({
+    provider: provider(),
+    model: newTrace && modelSettings(config, providerEnv)[provider()],
+    language: languageCode(config.language),
+    profile: executionProfile(config.profile).profile,
+  });
   watchEscape();
   clearTimeout(idleTimer);
   const token = epoch;
@@ -2624,6 +2776,7 @@ else
   app.whenReady().then(() => {
     startedAtLogin = login.launchedAtLogin();
     locale = language(app.getPreferredSystemLanguages()[0] || app.getLocale());
+    newTrace = telemetry.turnLog(app.getPath("userData"));
     configPath = path.join(app.getPath("userData"), "preferences.json");
     if (driver.gnome) {
       const file = path.join(app.getPath("userData"), "gnome-session");

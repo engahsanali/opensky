@@ -294,7 +294,7 @@ app
     console.log("Every settings page fits the bar and names its buttons");
 
     await open("ask");
-    assert.equal((await prefs()).reviewMode, "matters");
+    assert.equal((await prefs()).reviewMode, "never");
     assert.equal((await prefs()).shareControls, false);
     await run(row("Every click") + ".click()");
     await check('prefs.reviewMode === "all"');

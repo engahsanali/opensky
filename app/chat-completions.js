@@ -1,7 +1,7 @@
 const { complexRequest } = require("./profiles");
 const telemetry = require("./telemetry");
 const { conversation } = require("./conversation");
-const { Speech, noTranscript } = require("./speech");
+const { voiceSpeech, noTranscript } = require("./speech");
 const { readMessage, IncompleteResponseError } = require("./chat-stream");
 const { instructions } = require("./realtime");
 const { tool, validate, LocalCommands } = require("./commands");
@@ -67,14 +67,8 @@ class ChatCompletions {
     this.request = request;
     this.history = [];
     this.rate = this.constructor.rate;
-    this.speech = new Speech(
-      () => {
-        this.interrupt();
-        this.status("Listening…");
-      },
-      (audio, pending) => this.ask(null, audio, pending),
-      this.prepare,
-      this.rate,
+    this.speech = voiceSpeech(this, (audio, pending) =>
+      this.ask(null, audio, pending),
     );
   }
   audio(data) {
@@ -96,6 +90,8 @@ class ChatCompletions {
         if (turn.signal.aborted) return;
         if (!text) return noTranscript(this);
         this.partial?.(text);
+        const continuation = this.continuation?.(text);
+        if (continuation) return this.ask(continuation);
         const workflow = this.workflow?.(text);
         if (workflow) {
           const result = await workflow;
@@ -160,6 +156,7 @@ class ChatCompletions {
         ]);
         // Successful tool calls are normal progress. Failures exit this loop.
         this.reasoningContext = { complex: complexRequest(text) };
+        this.traceTurn?.()?.mark("model_start");
         const stopRoundtrip = telemetry.timer("provider_roundtrip_ms");
         const res = await this.request(endpoint, {
           method: "POST",
@@ -218,6 +215,7 @@ class ChatCompletions {
           message.tool_calls[0].function?.name !== tool.name
         )
           throw Error("Unsupported tool request.");
+        this.traceTurn?.()?.mark("first_tool_call");
         const call = message.tool_calls[0];
         if (typeof call.id !== "string" || seen.has(call.id))
           throw Error("Paused · Duplicate tool request.");
@@ -274,11 +272,13 @@ class ChatCompletions {
   }
   interrupt() {
     this.turn?.abort();
+    this.speech.cancelDecode();
     this.speech.reset();
     this.cancel();
   }
   close() {
     this.closed = true;
+    this.speech.cancelDecode();
     this.turn?.abort();
     this.speech.reset();
     this.history = [];

@@ -134,6 +134,7 @@ function windows() {
   const send = lib.func("uint32_t SendInput(uint32_t, const void *, int)");
   const active = lib.func("void *GetForegroundWindow()");
   const focus = lib.func("int SetForegroundWindow(void *)");
+  const titleOf = lib.func("int GetWindowTextW(void *, void *, int)");
   const classOf = lib.func("int GetClassNameW(void *, void *, int)");
   const keyboard = windowsKeyboard(lib.func("int16_t GetAsyncKeyState(int)"));
   const held = countPresses(keyboard);
@@ -163,6 +164,13 @@ function windows() {
   }
   return {
     active,
+    windowSignature() {
+      const window = active();
+      if (!window) return null;
+      const bytes = Buffer.alloc(1024);
+      const length = titleOf(window, bytes, 512);
+      return String(window) + " " + bytes.toString("utf16le", 0, length * 2);
+    },
     focus,
     // The taskbar has the keyboard for a moment while it moves between apps.
     passing(window) {

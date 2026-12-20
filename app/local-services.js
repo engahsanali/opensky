@@ -252,6 +252,21 @@ function useWhisper(client, complete) {
   }
 }
 async function transcribe(wav, request, signal, language, tr, session) {
+  const server = packaged;
+  try {
+    return await decode(wav, request, signal, language, tr, session);
+  } catch (error) {
+    if (
+      signal.aborted ||
+      !server ||
+      packaged !== server ||
+      !server.retireGpu?.()
+    )
+      throw error;
+    return decode(wav, request, signal, language, tr, session);
+  }
+}
+async function decode(wav, request, signal, language, tr, session) {
   const token = whisperLanguage(language);
   if (!token)
     throw Error(
@@ -324,18 +339,26 @@ async function transcribe(wav, request, signal, language, tr, session) {
       : trimmed;
   if (session) {
     signal.throwIfAborted();
+    const uncertain =
+      data.detected_language_probability < 0.8 ||
+      (Array.isArray(data.segments) &&
+        data.segments.some(
+          (part) => part?.avg_logprob < -1 || part?.no_speech_prob > 0.6,
+        ));
+    const detected = detectedLanguage(data.detected_language ?? data.language);
     if (!result) session.remaining = 0;
-    else if (reuse) session.remaining--;
-    else {
-      const uncertain =
-        data.detected_language_probability < 0.8 ||
-        (Array.isArray(data.segments) &&
-          data.segments.some(
-            (part) => part?.avg_logprob < -1 || part?.no_speech_prob > 0.6,
-          ));
-      session.language = detectedLanguage(
-        data.detected_language ?? data.language,
-      );
+    else if (reuse) {
+      const switched =
+        (detected && detected !== selected) ||
+        (selected === "en" && /\p{Script=Arabic}/u.test(result)) ||
+        (selected === "ur" && !detected && /^[a-z][a-z .,!?]+$/i.test(result));
+      if (uncertain || switched) {
+        session.remaining = 0;
+        return decode(wav, request, signal, language, tr, session);
+      }
+      session.remaining--;
+    } else {
+      session.language = detected;
       session.remaining = session.language && !uncertain ? 2 : 0;
     }
   }

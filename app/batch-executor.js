@@ -70,7 +70,10 @@ function references(rows) {
 }
 // The local guard owns observation, approval policy, input counts and cancellation.
 // References are resolved once. A later snapshot can only disqualify them.
-async function executeBatch(steps, { guard, check, profile }) {
+async function executeBatch(
+  steps,
+  { guard, check, profile, onInput, onExecuted },
+) {
   const policy = executionProfile(profile);
   let completed = 0;
   function halt(reason, index = completed) {
@@ -220,6 +223,7 @@ async function executeBatch(steps, { guard, check, profile }) {
         return !reason;
       };
       if (!(await beforeSend())) return halt(reason);
+      onInput?.();
       const ok = await metrics.measure("input_ms", () =>
         guard.access.run(s.action === "press" ? "pressFocused" : s.action, {
           ...target,
@@ -229,6 +233,7 @@ async function executeBatch(steps, { guard, check, profile }) {
       );
       if (signal.aborted) return halt("cancelled");
       if (reason) return halt(reason);
+      onExecuted?.(s, ok === true ? "completed" : "uncertain");
       if (ok !== true) return halt("unverified");
       if (s.action !== "press") {
         reason = await metrics.measure("verification_ms", () => verify(true));
