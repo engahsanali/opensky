@@ -542,7 +542,7 @@ test("a one-second pause inside a spoken instruction keeps both halves together"
 
 for (const [speed, pause, limit] of [
   ["", 50, 60],
-  ["priority", 40, 45],
+  ["priority", 50, 60],
 ])
   test(`direct ChatGPT audio (${speed || "standard"}) sends one clip after a pause`, async () => {
     const { bot, events } = client(Fast, { speed });
@@ -669,7 +669,7 @@ test("Fast requires an advertised tier and explicit selection", async () => {
     const { bot } = client(transport, { speed });
     await bot.ask("test");
     assert.equal(bot.server.messages.at(-1).p.serviceTierForTurn, expected);
-    assert.equal(bot.speech.pauseBlocks, expected ? 45 : 60);
+    assert.equal(bot.speech.pauseBlocks, 60);
   }
 });
 

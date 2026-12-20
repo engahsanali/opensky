@@ -62,7 +62,7 @@ The [speech detector](../app/speech.js) works in 20 ms blocks. On the local spee
 
 If you keep talking, Opensky discards the early transcript. It starts one ahead of the 260 ms at most twice per utterance, only on clips up to three seconds long. Otherwise it starts when they’re over. A short noise doesn’t restart the wait. Stop cancels pending work. Whisper can still mishear a command, so stay at the keyboard.
 
-If the AI gets a voice clip directly, Opensky has no words to look at. It waits for 1.2 seconds of quiet, or 0.9 seconds with ChatGPT’s **Fast** mode.
+If the AI gets a voice clip directly, Opensky has no words to look at. It waits for 1.2 seconds of quiet, including with ChatGPT’s **Fast** mode.
 
 [OpenAI’s Skydive](https://openai.com/index/meet-skydive/) streams voice and screen video while it acts. In Opensky, [Gemini Live](../app/gemini.js) comes closest. The microphone stays live, background samples go out about once a second when the screen changes, and tool feedback can include a fresh image. The [ChatGPT route](../app/codex.js) uses a screenshot when the model needs one. A change between samples can cost time. The local scrolling shortcut avoids that wait entirely.
 

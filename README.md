@@ -256,7 +256,7 @@ On Linux, the app doesn’t include speech recognition yet. [Add Whisper](docs/l
 <details>
 <summary>Signing in, changing models and tuning voice speed</summary>
 
-- **ChatGPT.** Press **Use ChatGPT** and sign in. If you already use Codex, Opensky uses that sign-in. On supported models such as [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra), **Settings → Your AI → Speed → Fast** shortens the pause before sending a direct voice clip from 1.2 to 0.9 seconds. It uses more of your plan. A failed request never switches you to API billing.
+- **ChatGPT.** Press **Use ChatGPT** and sign in. If you already use Codex, Opensky uses that sign-in. On supported models such as [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra), **Settings → Your AI → Speed → Fast** sends requests sooner; the pause before sending a direct voice clip stays 1.2 seconds. It uses more of your plan. A failed request never switches you to API billing.
 - **Another model.** Open **Settings → Your AI**. Opensky suggests a few, and **More models** lists the rest that can see pictures.
 - **Live conversation.** Turn it on under **Settings → Your AI**. Your voice and screen go to that company until you stop, and it costs more. **Stop** ends both. Replies appear as text in the bar.
 - **Your own server.** For a server on this computer, use an address like `http://127.0.0.1:8080/v1`. Addresses on your home network also work without encryption. Elsewhere, use `https://`. Opensky asks the server which models it has and tests a few with a tiny picture. If yours isn’t listed, type its name. [What the server receives and how to set an environment key](SECURITY.md#custom-gateways).

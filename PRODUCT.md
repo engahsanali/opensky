@@ -411,7 +411,7 @@ On a Mac and on Windows, voice works as soon as you install Opensky. A speech pr
 
 Desktop dictation skips interim previews to keep the local decoder free. It starts decoding at 260 ms of silence (220 ms on Fast), waits at least 260 ms before accepting a command and discards the candidate if speech resumes. After a false start it waits for the full pause. Auto can reuse a detected language for two more clips in this connection. Empty results clear the hint. A weak cached result or a detected language mismatch triggers a fresh Auto pass on the same clip. A language switch may take two clips to register. Choose a specific language for immediate switching.
 
-**When it thinks you’re done.** If your words are already a whole built-in command, Opensky runs it right away. A short, complete request such as “Summarize the page” can finish after 0.4 seconds. Other phrases, including trailing fillers and conjunctions, keep the 1.2 second thinking pause. If the AI gets a voice clip instead, Opensky can’t tell, so it waits a fixed 1.2 seconds, or 0.9 with **Fast**.
+**When it thinks you’re done.** If your words are already a whole built-in command, Opensky runs it right away. A short, complete request such as “Summarize the page” can finish after 0.4 seconds. Other phrases, including trailing fillers and conjunctions, keep the 1.2 second thinking pause. If the AI gets a voice clip instead, Opensky can’t tell, so it waits a fixed 1.2 seconds, including with **Fast**.
 
 On Windows, Opensky can launch a trusted local GPU build from `whisper-gpu/whisper-server.exe` in the app data folder or from `OPENSKY_WHISPER_GPU_DIR`. Only install binaries and DLLs you trust. It uses the bundled model and falls back to the bundled CPU server on failure.
 

@@ -249,7 +249,7 @@ class Subscription {
     this.tier = model.tiers.find(
       (t) => t.id === (this.profile === "fast" ? "priority" : this.speed),
     )?.id;
-    if (this.tier && !this.localVoice) this.speech.pauseBlocks = 45;
+    if (this.tier && !this.localVoice) this.speech.pauseBlocks = 60;
     this.selected?.(model.id);
     const tool = desktopTool(this);
     const { thread } = await this.server.request("thread/start", {
