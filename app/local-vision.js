@@ -40,7 +40,7 @@ const step = (actions, needs, outcome = effect) => ({
 });
 const point = { x: at(1000), y: at(1000) };
 const readOnly = { type: "string", enum: ["none"] };
-const strict = (zoom) => ({
+const strict = (zoom, screens) => ({
   anyOf: [
     {
       type: "object",
@@ -59,6 +59,9 @@ const strict = (zoom) => ({
             anyOf: [
               step(["click", "double_click", "right_click"], point),
               step(["type", "press", "open"], { text }),
+              ...(zoom && screens
+                ? [step(["screen"], { text }, readOnly)]
+                : []),
               step(["scroll"], {
                 dy: { type: "integer", minimum: -1500, maximum: 1500 },
               }),
@@ -161,7 +164,8 @@ class LocalVision {
     this.speech.push(bytes);
   }
   async complete(messages, point, signal, options = {}) {
-    const { textOnly = false, schema = strict(this.zoom) } = options;
+    const { textOnly = false, schema = strict(this.zoom, this.screens) } =
+      options;
     const { studio, here } = this;
     const url = here
       ? (await this.server()) + "/v1/chat/completions"
@@ -424,7 +428,8 @@ class LocalVision {
           if (
             rejected ||
             view.region ||
-            steps.some((s) => s?.action === "zoom")
+            view.overview ||
+            steps.some((s) => s?.action === "zoom" || s?.action === "screen")
           )
             throw e;
           rejected = true;

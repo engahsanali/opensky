@@ -350,6 +350,7 @@ for (const provider of ["here", "studio", "ollama"]) {
         {
           ...callbacks,
           provider,
+          screens: () => "Shared screens",
           model: "qwen3-vl:2b-instruct",
           server: async () => "http://127.0.0.1:1/private",
         },
@@ -380,6 +381,11 @@ for (const provider of ["here", "studio", "ollama"]) {
         .slice(-3)
         .map((x) => JSON.stringify(x));
       assert.match(start, /zoom/);
+      if (provider === "here")
+        assert.match(
+          JSON.stringify(requests.at(-3).response_format),
+          /"screen"/,
+        );
       assert(detail.includes(closeup.split(",")[1]));
       assert(!detail.includes(updated.split(",")[1]));
       assert(!detail.includes(full.split(",")[1]));

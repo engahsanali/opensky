@@ -844,6 +844,15 @@ app
     await check('$("sheet").innerText.includes("Workflow not found")');
     console.log("Offline workflow save, replay and deletion passed");
 
+    if (process.platform !== "linux") {
+      await send("use screen primary");
+      await check('$("sheet").innerText.includes("Using ")');
+      // The Settings choice above can't be widened by the command bar.
+      await send("use all screens");
+      await check('$("sheet").innerText.includes("Choose a screen")');
+      console.log("Local screen commands respect the Settings lock");
+    }
+
     // Without an AI, a question keeps its words and opens the choice of one.
     await run(
       'sky.invoke("connect", { connection: "here", model: "qwen3-vl-2b" })',

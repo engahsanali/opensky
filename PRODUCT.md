@@ -504,13 +504,17 @@ Your AI needs to see the screen to help with it. Opensky takes a picture of the 
 
 On ChatGPT, OpenAI Responses, compatible gateways and local vision connections that use desktop tools, the model can request a close-up for a small target. Opensky crops the original pixels before reducing the size. A close-up can reveal finer text and cost another model request. Live video keeps its usual framing.
 
-On a Mac or Windows with multiple displays, choose **Settings → More → Screen to share until you quit**. For example, put a video editor in the middle of the second screen, select that screen and ask Opensky to press Play while you type on the first. Changing screens ends the current session. Moving your mouse or clicking another app never switches the shared display.
+On a Mac or Windows with multiple displays, choose **Settings → More → Screen to share until you quit** to lock sharing to one display. Changing that setting ends the session. Moving your mouse or clicking another app never switches the shared display.
+
+Without a Settings lock, type `list screens` in the bar, then `use screen left`, `use screen center`, `use screen right`, `use screen primary`, `use screen 2` or use the display name or `id:` shown in the list. Type `use all screens` to let desktop tools request an overview or change views. A single screen command ends this mode, as does a display layout change. Live video still uses one screen. The overview is read-only: the tool must select a screen and see a fresh image before acting. Changing views doesn’t give another window the keyboard.
+
+On Windows 11, `list desktops` shows the active desktop and window titles. Use `next desktop`, `previous desktop`, `switch to desktop 2` or a desktop name or ID. `use window Editor` finds a unique window, switches desktops if needed and focuses it on its screen. Windows only provides pictures of the active desktop. If Windows can't verify a switch, check Task View before continuing. For a direct drag, type `drag 500,500 to screen right 250,750` in the bar. Both points use 0–1000 from the top left of their own screen. The first must be in the foreground window on the selected screen.
 
 ### Rules
 
 | Rule | What must stay true |
 | --- | --- |
-| **SEE-1** | Opensky shares one screen. The main screen is the default on Mac and Windows. Choosing another lasts until you quit. If the chosen screen goes away, sharing stops until you choose again. GNOME uses its own screen chooser. |
+| **SEE-1** | The main screen is the default on Mac and Windows. Only explicit opt-in enables multi-screen tool views. A Settings choice locks sharing to one screen until changed or quit. If the chosen screen goes away, sharing stops until you choose again. GNOME uses its own screen chooser. |
 | **SEE-2** | Without a live conversation, a picture goes to the AI only when you ask for something and while that request runs. |
 | **SEE-3** | A live conversation keeps sharing while it listens, even when you’re quiet. Opensky says so before it starts, and Stop ends it. |
 | **SEE-4** | Pictures for the AI are never saved to disk by Opensky. |

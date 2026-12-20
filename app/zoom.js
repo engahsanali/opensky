@@ -9,23 +9,39 @@ const detailPrompt =
 const fullPrompt = "Full screen again. Use full-screen coordinates.";
 const steps = tool.parameters.properties.steps;
 const { action } = steps.items.properties;
-const zoomSteps = {
+const zoomSteps = (screens) => ({
   ...steps,
   items: {
     ...steps.items,
     properties: {
       ...steps.items.properties,
-      action: { ...action, enum: [...action.enum, "zoom"] },
+      action: {
+        ...action,
+        enum: [...action.enum, "zoom", ...(screens ? ["screen"] : [])],
+      },
     },
   },
-};
-const withZoom = {
-  ...tool,
-  description: tool.description + zoomInstructions,
-  parameters: { ...tool.parameters, properties: { steps: zoomSteps } },
-};
+});
+const zoomTools = new Map();
+function zoomTool(screens) {
+  if (!zoomTools.has(screens))
+    zoomTools.set(screens, {
+      ...tool,
+      description:
+        tool.description +
+        zoomInstructions +
+        (screens
+          ? ' To inspect a different shared display, send only {"action":"screen","text":"2","effect":"none"}. Use its listed index. Wait for the new image before acting. This does not move keyboard focus.'
+          : ""),
+      parameters: {
+        ...tool.parameters,
+        properties: { steps: zoomSteps(screens) },
+      },
+    });
+  return zoomTools.get(screens);
+}
 const desktopTool = (client) =>
-  typeof client.zoom === "function" ? withZoom : tool;
+  typeof client.zoom === "function" ? zoomTool(!!client.screens) : tool;
 
 function validRegion(region) {
   const { x, y, w, h } = region ?? {};
@@ -134,6 +150,30 @@ class View {
     this.#source = null;
     if (!current()) return;
     let frame, image, region;
+    const screen = box?.screen;
+    if (screen) {
+      if (!client.screens || !bound?.screen || !source)
+        throw Error("Invalid screen");
+      const overview = await bound.screen(screen);
+      if (!current()) return;
+      if (screen === "all") {
+        if (!inline(overview?.image) || typeof overview.select !== "function")
+          throw Error("Missing screen image.");
+        // Keep no action binding for the contact sheet. The only permitted
+        // next step selects one display and fetches its full fresh frame.
+        this.#run = { screen: overview.select };
+        this.#source = overview.image;
+        this.overview = true;
+        return {
+          image: overview.image,
+          hint: client.screens(),
+          prompt:
+            "Read-only overview in index order, left to right, then down. Answer or select one screen by index. No input or zoom here.",
+        };
+      }
+      this.overview = false;
+      box = undefined;
+    }
     if (box) {
       if (!inline(source)) throw Error("Missing screen image.");
       const shot = await client.zoom(box, source, bound);
@@ -161,13 +201,40 @@ class View {
     if (typeof this.#run !== "function")
       throw Error("Paused · The target changed. Ask again.");
     if (!box && client.zoom) this.#source = frame;
-    const prompt = box ? detailPrompt : this.region ? fullPrompt : "";
+    const prompt = box ? detailPrompt : this.region || screen ? fullPrompt : "";
     this.region = region;
     // Full-screen control hints belong only with full-screen pictures.
-    return { image, prompt, hint: box ? "" : hint };
+    return {
+      image,
+      prompt,
+      hint: box
+        ? ""
+        : client.screens
+          ? [client.screens(), hint].filter(Boolean).join("\n")
+          : hint,
+    };
   }
 
   resolve(batch) {
+    if (Array.isArray(batch) && batch.some((s) => s?.action === "screen")) {
+      const step = batch[0];
+      if (
+        !this.#client.screens ||
+        !this.#source ||
+        this.region ||
+        batch.length !== 1 ||
+        step.effect !== "none" ||
+        typeof step.text !== "string" ||
+        !step.text.trim() ||
+        step.text.length > 128 ||
+        Object.keys(step).some((k) => !["action", "effect", "text"].includes(k))
+      )
+        throw Error("Invalid screen");
+      if (this.overview && !/^[1-9]\d*$/.test(step.text))
+        throw Error("Invalid screen");
+      return { box: { screen: step.text } };
+    }
+    if (this.overview) throw Error("Select a screen before acting.");
     if (Array.isArray(batch) && batch.some((s) => s?.action === "zoom")) {
       const step = batch[0];
       if (

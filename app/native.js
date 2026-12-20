@@ -5,6 +5,7 @@ const {
   windowsKeyboard,
   windowsTyping,
   windowsClick,
+  windowsDrag,
   countPresses,
   countStrokes,
   waitForApprovalRelease,
@@ -131,6 +132,14 @@ function windows() {
   const send = lib.func("uint32_t SendInput(uint32_t, const void *, int)");
   const active = lib.func("void *GetForegroundWindow()");
   const focus = lib.func("int SetForegroundWindow(void *)");
+  const at = lib.func("void *WindowFromPoint(int64_t)");
+  const root = lib.func("void *GetAncestor(void *, uint32_t)");
+  function windowAt({ x, y }) {
+    const point = Buffer.alloc(8);
+    point.writeInt32LE(x);
+    point.writeInt32LE(y, 4);
+    return root(at(point.readBigInt64LE()), 2);
+  }
   const classOf = lib.func("int GetClassNameW(void *, void *, int)");
   const keyboard = windowsKeyboard(lib.func("int16_t GetAsyncKeyState(int)"));
   const held = countPresses(keyboard);
@@ -158,6 +167,13 @@ function windows() {
   }
   return {
     active,
+    workspace: (screen, ownWindows) =>
+      require("./controls/windows-workspace").windowsWorkspace(
+        process.platform,
+        screen,
+        driver,
+        ownWindows,
+      ),
     focus,
     // The taskbar has the keyboard for a moment while it moves between apps.
     passing(window) {
@@ -207,6 +223,28 @@ function windows() {
       clip(area);
     },
     unpin: () => clip(null),
+    drag(from, to) {
+      const area = [76, 77, 78, 79].map((i) => metric(i));
+      const events = windowsDrag(from, to, area);
+      const source = windowAt(from),
+        destination = windowAt(to);
+      if (
+        !source ||
+        !destination ||
+        source !== active() ||
+        driver.pressing() ||
+        driver.typing() ||
+        windowAt(from) !== source ||
+        windowAt(to) !== destination
+      )
+        throw Error("Paused · The target changed. Ask again.");
+      const sent = send(4, events, 40);
+      if (sent !== 4) {
+        // A partial SendInput can leave the button down. Only release it.
+        if (sent >= 2) send(1, events.subarray(-40), 40);
+        throw Error("Windows blocked input to this window.");
+      }
+    },
     // The click also carries its own position.
     click(p, button, count) {
       const flag = button === "right" ? 8 : 2;

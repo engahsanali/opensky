@@ -176,13 +176,21 @@ class Guard {
     if (mode === "matters") return !!kind;
     return true;
   }
-  reset(keepAccess = false) {
+  // A new screen must not inherit an in-flight UIA lookup, a cached picture,
+  // or a field identified on a different screen with identical pixels.
+  changeView() {
     this.controller?.abort();
     this.controller = new AbortController();
-    this.capture = null;
+    this.capture = this.observation = this.cached = null;
+    this.hovered = this.aimed = this.newest = null;
+    this.sights = new Map();
+    this.backgroundWindow = this.backgroundAnchor = null;
+  }
+  reset(keepAccess = false) {
+    this.changeView();
     // A numbered selection spans two commands and needs the original AX references.
     if (!keepAccess) this.access.close();
-    this.observation = this.retry = this.cached = this.attempt = null;
+    this.retry = this.attempt = null;
     this.retryPoint = null;
     this.hovered = this.aimed = this.newest = null;
     this.sights = new Map();
@@ -192,7 +200,6 @@ class Guard {
     // Words typed for one request must never appear in a question about another.
     this.typed = null;
     this.typedBefore = false;
-    this.backgroundWindow = this.backgroundAnchor = null;
     this.concurrent = false;
   }
   get signal() {
@@ -390,7 +397,7 @@ class Guard {
     const frame = await this.read();
     signal.throwIfAborted();
     if (!frame || hit([item], item.x, item.y) !== item) stale();
-    this.observation = { frame, map: [item] };
+    this.stamp((this.observation = { frame, map: [item] }));
   }
   async point(text, language) {
     const target = pointTarget(text, language);
@@ -414,6 +421,11 @@ class Guard {
   }
   // Start a read only for a command, never for idle live video. Without
   // permission to share labels, model inference starts without waiting for it.
+  // The view (screen and Windows virtual desktop) an observation was taken in.
+  stamp(observation) {
+    if (observation && this.viewKey) Object.assign(observation, this.viewKey());
+    return observation;
+  }
   async observe(frame, share = false, { named = false } = {}) {
     this.capture = null;
     if (!frame) {
@@ -446,6 +458,7 @@ class Guard {
       map: this.map({ named }),
       focus: this.sights.get(frame) ?? null,
     });
+    this.stamp(current);
     this.capture = { observation: current, used: false };
     if (!share) return "";
     const controls = await current.map;
@@ -549,7 +562,7 @@ class Guard {
       : null;
     signal.throwIfAborted();
     if (!observation && !this.observation)
-      this.observation = { frame, map: null, focus: seen };
+      this.stamp((this.observation = { frame, map: null, focus: seen }));
     // A saved sequence can outlive the connection for which someone
     // reduced model prompts. Always review its sensitive steps.
     const app = review && !background ? this.front() : null;
@@ -959,7 +972,7 @@ class Guard {
     this.cached = { frame, hands, at: captured };
     // Another complete call can arrive in this same model response.
     // Keep its baseline, but never reuse the previous control identities.
-    this.observation = { frame, map: null, focus: at };
+    this.stamp((this.observation = { frame, map: null, focus: at }));
     // What was seen before this input no longer counts.
     this.sights.clear();
     if (at) this.sights.set(frame, Promise.resolve(at));

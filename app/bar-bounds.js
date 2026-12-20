@@ -5,6 +5,11 @@ const compact = { width: 240, height: 42 };
 // display edge may have to shift, but closing it should undo that shift.
 // Dragging either size establishes a new anchor on the current display.
 class BarBounds {
+  start(screen, size = compact) {
+    const { workArea, scaleFactor } = screen.getPrimaryDisplay();
+    return this.place(workArea, null, size, scaleFactor);
+  }
+
   // At fractional scale Electron can report a larger size than we set.
   fit(screen, current, size = this.last ?? current) {
     const { bounds, workArea } = screen.getDisplayMatching(current);
@@ -15,7 +20,7 @@ class BarBounds {
       current.x >= bounds.x + bounds.width ||
       current.y >= bounds.y + bounds.height
     )
-      return this.place(screen.getPrimaryDisplay().workArea, null, size);
+      return this.start(screen, size);
     return this.place(workArea, current, size);
   }
 
@@ -24,14 +29,16 @@ class BarBounds {
     return this.last && { center: this.center, top: this.last.y };
   }
 
-  place(area, current, size = compact) {
+  place(area, current, size = compact, scale = 1) {
     const within = (value, low, high) =>
       Math.min(high, Math.max(low, Math.ceil(value)));
     const width = within(size.width, 180, Math.min(area.width, 480));
     const height = within(size.height, compact.height, area.height - 24);
     if (!current) {
       this.center = area.x + area.width / 2;
-      this.top = area.y + 7;
+      // Avoid a half-pixel top edge growing the native window at 150%.
+      // Never snap a position the person chose by dragging the bar.
+      this.top = area.y + (Number.isInteger(7 * scale) ? 7 : 8);
     } else if (current.x !== this.last?.x || current.y !== this.last?.y) {
       this.center = current.x + (this.last?.width ?? current.width) / 2;
       this.top = current.y;
